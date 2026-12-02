@@ -153,6 +153,7 @@ async fn fork_is_frozen_durable_idempotent_and_has_an_independent_provider_sessi
             source_chat_id: "main".into(),
             source_title: "Main conversation".into(),
             clean: false,
+            progress: None,
         }]
     );
     client.call(methods::FORK_SIDE_CHAT, params).await.unwrap();
@@ -593,6 +594,105 @@ async fn side_turn(
     .await
     .unwrap();
     requests.lock().unwrap()[before].clone()
+}
+
+/// A `/btw` side chat forks below the parent's last completed reply, so its
+/// transcript stays clean — but its first provider turn still has to know
+/// what the parent is doing right now. That rides the seam (model-only, never
+/// rendered): a bounded digest of the in-flight turn, plus how to read the
+/// source's latest state.
+#[tokio::test]
+async fn a_btw_fork_carries_the_parents_in_flight_turn_to_its_first_provider_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let registry = HarnessRegistry::new();
+    registry.register(Arc::new(Capture(requests.clone())));
+    let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None).unwrap();
+    core.workspace
+        .create_chat("main", None, Some(&core.device_id), None, Some("/tmp".into()))
+        .unwrap();
+    core.workspace
+        .rename_chat("main", "Main conversation")
+        .unwrap();
+    let source = core.doc_host.open("main").unwrap();
+    source
+        .doc()
+        .push_message(&message(
+            "u1",
+            MessageRole::User,
+            "Remember PINEAPPLE",
+            MessageStatus::Complete,
+        ))
+        .unwrap();
+    source
+        .doc()
+        .push_message(&message(
+            "a1",
+            MessageRole::Assistant,
+            "I remember PINEAPPLE",
+            MessageStatus::Complete,
+        ))
+        .unwrap();
+    // The parent's next turn is still in flight when `/btw` forks.
+    source
+        .doc()
+        .push_message(&message(
+            "u2",
+            MessageRole::User,
+            "why is the deploy flaky?",
+            MessageStatus::Complete,
+        ))
+        .unwrap();
+    source
+        .doc()
+        .push_message(&message(
+            "a2",
+            MessageRole::Assistant,
+            "Checking the deploy logs",
+            MessageStatus::Streaming,
+        ))
+        .unwrap();
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    client
+        .call_as::<zeron_proto::Chat>(
+            methods::FORK_SIDE_CHAT,
+            serde_json::json!({
+                "chatId": "side",
+                "sourceChatId": "main",
+                "clean": true,
+                "targetDeviceId": core.device_id,
+            }),
+        )
+        .await
+        .unwrap();
+    let target = core.doc_host.open("side").unwrap();
+    let copied = target.doc().read_entries().unwrap();
+    assert_eq!(
+        copied.len(),
+        3,
+        "the in-flight turn is not copied into the transcript"
+    );
+    let MessagePart::Fork {
+        clean, progress, ..
+    } = &copied[2].parts[0]
+    else {
+        panic!("expected the fork seam, got {:?}", copied[2].parts);
+    };
+    assert!(*clean);
+    let progress = progress
+        .as_deref()
+        .expect("the in-flight turn rides the seam");
+    assert!(progress.contains("why is the deploy flaky?"), "{progress}");
+    assert!(progress.contains("Checking the deploy logs"), "{progress}");
+    assert!(
+        progress.contains("read_chat") && progress.contains("main"),
+        "points the model at the source for live state: {progress}"
+    );
+    let request = side_turn(&core, &requests, "side", "What is it doing?", "s1").await;
+    assert!(request.prompt.contains("why is the deploy flaky?"));
+    assert!(request.prompt.contains("Checking the deploy logs"));
+    assert!(request.prompt.ends_with("What is it doing?"));
+    core.shutdown().await;
 }
 
 /// A native command must lead the delivered prompt so the provider routes it
