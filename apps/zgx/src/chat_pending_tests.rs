@@ -166,6 +166,41 @@ fn a_saved_first_prompt_stays_visible_after_the_sending_indicator_expires() {
     assert!(!view.pending.borrow().contains_key("new-chat"));
 }
 
+fn switch_chat_view(chat_id: &str) -> (TestApp, Rc<View>, Vec<Json>) {
+    let app = TestApp::new(|runtime| {
+        ScriptHost::new(
+            runtime,
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/activity_fixture.luau"),
+        )
+    });
+    let view = Rc::new(View {
+        session: app.host.shared("test.session", Value::Nil),
+        messages: app.host.shared("test.messages", Value::Nil),
+        draft: app.host.shared("test.draft", Value::Nil),
+        rpc: RefCell::default(),
+        open: RefCell::default(),
+        pending: RefCell::default(),
+        subagents: app.host.shared("test.subagents", Value::Nil),
+        generation: Cell::new(0),
+        snapshot: Cell::new(false),
+    });
+    CHATS.with(|chats| {
+        chats.made(
+            chat_id,
+            json!({ "id": chat_id, "config": { "harness": "antigravity" } }),
+        );
+    });
+    view.open_chat(Some(chat_id.into()));
+    let existing = vec![
+        json!({ "id": "u1", "role": "user", "createdAt": 1_000,
+            "parts": [{ "id": "t1", "kind": "text", "text": "write a story" }] }),
+        json!({ "id": "a1", "role": "assistant", "createdAt": 2_000,
+            "parts": [{ "id": "t2", "kind": "text", "text": "Once upon a time" }] }),
+    ];
+    view.heard_frame(json!({ "reset": existing }));
+    (app, view, existing)
+}
+
 #[test]
 fn switching_provider_on_send_shows_seam_immediately_and_survives_user_message_landing_before_switch_entry() {
     let (_app, view, existing) = switch_chat_view("switch-chat-1");
