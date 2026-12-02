@@ -348,3 +348,19 @@ test("a trigger closed, deleted and typed again opens its list again", function(
 		expect(shown()).to_be(true)
 	end
 end)
+
+test("/btw opens its clean side chat while the main turn is still running", function()
+	local app = chat()
+	app:command("delegating")
+	settle(app)
+	app:type("role:textbox", "/btw what are you doing")
+	settle(app)
+	app:key("Enter")
+	settle(app)
+	expect(app:text("role:textbox")).to_be("")
+	local calls = app:state("calls") or ""
+	local id = calls:match("fork:s2:([%w%-]+):true")
+	expect(id ~= nil).to_be(true)
+	expect(calls).to_contain(`send:{id}:what are you doing`)
+	expect(calls).never.to_contain("send:s2:/btw")
+end)

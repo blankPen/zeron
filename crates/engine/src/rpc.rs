@@ -3727,17 +3727,22 @@ impl RpcService for EngineRpc {
                     .doc()
                     .read_entries()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                let boundary = entries
-                    .iter()
-                    .rposition(|entry| {
-                        entry.role == zeron_doc::MessageRole::Assistant
-                            && entry.status == Some(zeron_doc::MessageStatus::Complete)
-                    })
-                    .ok_or_else(|| {
-                        RpcError::Failed(
-                            "Wait for a completed response before starting a side chat".into(),
-                        )
-                    })?;
+                // A `/btw` fork may be cut while the source is still in its
+                // first turn, when there is no completed reply to anchor at:
+                // it copies nothing and carries the whole in-flight turn as
+                // the seam's digest. A plain fork needs something to copy.
+                let boundary = entries.iter().rposition(|entry| {
+                    entry.role == zeron_doc::MessageRole::Assistant
+                        && entry.status == Some(zeron_doc::MessageStatus::Complete)
+                });
+                if boundary.is_none() && !p.clean {
+                    return Err(RpcError::Failed(
+                        "Wait for a completed response before starting a side chat".into(),
+                    ));
+                }
+                // The prefix the fork copies (`entries[..copied]`), and what
+                // it leaves in flight for the seam's digest.
+                let copied = boundary.map_or(0, |boundary| boundary + 1);
                 let mut chat = source.clone();
                 chat.id = p.chat_id;
                 chat.parent_chat_id = Some(parent_chat_id);
@@ -3757,7 +3762,7 @@ impl RpcService for EngineRpc {
                     .doc()
                     .read_entries()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                for entry in entries[..=boundary]
+                for entry in entries[..copied]
                     .iter()
                     .filter(|entry| !existing.iter().any(|e| e.id == entry.id))
                 {
@@ -3797,12 +3802,13 @@ impl RpcService for EngineRpc {
                 // fork's first turn never share a row.
                 let marker_id = format!("fork:{}", chat.id);
                 // A `/btw` side chat is cut at the source's last completed
-                // reply; what the source is doing now would otherwise be
+                // reply (or at its start, when the first turn is still
+                // running); what the source is doing now would otherwise be
                 // invisible to it. Carry that as a bounded digest on the
                 // seam: the first provider turn reads it as history, and no
                 // client renders it (the seam is a divider).
                 let progress = if p.clean {
-                    side_chat_progress(&source, &entries[boundary + 1..])
+                    side_chat_progress(&source, &entries[copied..])
                 } else {
                     None
                 };
