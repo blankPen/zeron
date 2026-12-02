@@ -2797,6 +2797,8 @@
       "need_conversation": "开始对话后才能创建侧边对话。",
       "new_side_chat": "新建侧边对话",
       "side_chat": "侧边对话",
+      "btw": "顺便问问",
+      "btw_send_failed": "侧边提问未发送。",
       "couldnt_create": "无法创建侧边对话。"
     },
     "zeron_commands": {
@@ -2807,7 +2809,9 @@
       "files": "Zeron：打开项目文件",
       "terminal": "Zeron：打开终端",
       "rename": "Zeron：重命名此对话",
-      "stop": "Zeron：停止当前运行"
+      "stop": "Zeron：停止当前运行",
+      "btw": "Zeron：带着当前对话的上下文问个侧面问题",
+      "side": "Zeron：问个侧面问题（/btw 的别名）"
     },
     "find": {
       "no_results": "无结果",
@@ -2874,6 +2878,8 @@
       "edit_not_saved": "你的编辑未保存",
       "didnt_send": "消息未发送",
       "didnt_remove": "无法移除这条消息",
+      "btw_needs_prompt": "在 /btw 或 /side 之后输入你的问题。",
+      "btw_needs_chat": "先打开一个对话，才能使用 /btw。",
       "starting": "正在开始对话…",
       "didnt_start": "对话未能开始",
       "attach_files": "附加文件",
