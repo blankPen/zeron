@@ -2099,6 +2099,149 @@ fn chat_descendants(chats: &[zeron_proto::Chat], root: &str) -> Vec<String> {
     out
 }
 
+/// How much of the source's in-flight work a `/btw` side chat carries into
+/// its first provider turn. Characters, not tokens: a side question needs to
+/// know what the parent is doing, not every log line it printed.
+const SIDE_CHAT_PROGRESS_CHARS: usize = 8_000;
+
+/// The source chat's work beyond its last completed reply, written onto a
+/// `/btw` fork's seam as model-only context. The fork copies only the frozen
+/// prefix, so without this the side chat would believe the parent stopped at
+/// its last finished answer. `None` when nothing was in flight.
+fn side_chat_progress(
+    source: &zeron_proto::Chat,
+    trailing: &[zeron_doc::SessionMessageEntry],
+) -> Option<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for entry in trailing {
+        let who = match entry.role {
+            zeron_doc::MessageRole::User => "user",
+            zeron_doc::MessageRole::Assistant
+                if entry.status == Some(zeron_doc::MessageStatus::Streaming) =>
+            {
+                "assistant (still working)"
+            }
+            zeron_doc::MessageRole::Assistant => "assistant",
+            zeron_doc::MessageRole::System => "source",
+        };
+        for part in &entry.parts {
+            match part {
+                MessagePart::Text { text, .. } => {
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        lines.push(format!(
+                            "[{who}] {}",
+                            crate::sessions::clip_chars(text, 2_000)
+                        ));
+                    }
+                }
+                MessagePart::Tool {
+                    call,
+                    output,
+                    is_error,
+                    resolved,
+                    subagent_status,
+                    ..
+                } => {
+                    let state = match subagent_status {
+                        Some(zeron_doc::SubagentStatus::Running) => " (subagent running)",
+                        Some(zeron_doc::SubagentStatus::Failed) => " (subagent failed)",
+                        _ if !*resolved => " (still running)",
+                        _ => "",
+                    };
+                    let mut line = format!("[{who}] {}{state}", describe_tool_call(call));
+                    if let Some(output) = output.as_deref().map(str::trim).filter(|o| !o.is_empty())
+                    {
+                        let mark = if *is_error { "error: " } else { "" };
+                        line.push_str(&format!(
+                            " → {mark}{}",
+                            crate::sessions::clip_chars(output, 400)
+                        ));
+                    }
+                    lines.push(line);
+                }
+                MessagePart::Input {
+                    questions,
+                    resolved,
+                    ..
+                } if !*resolved => {
+                    if let Some(q) = questions.first() {
+                        lines.push(format!(
+                            "[source] waiting on the person's answer: {}",
+                            crate::sessions::clip_chars(&q.question, 400)
+                        ));
+                    }
+                }
+                MessagePart::Error { message, .. } => lines.push(format!(
+                    "[{who}] error: {}",
+                    crate::sessions::clip_chars(message, 400)
+                )),
+                _ => {}
+            }
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let title = source.title.as_deref().unwrap_or("Untitled");
+    let header = format!(
+        "The conversation this side chat was forked from (\"{title}\", chat id `{}`) was still \
+         working when the fork was cut. Below is what it had done beyond its last completed \
+         reply. This is a snapshot: the source may have moved on, and its files, processes and \
+         subagents belong to the source's run — do not assume they are yours or still live. To \
+         read its latest state, call the Zeron `read_chat` tool with chat `{}` if you have it.",
+        source.id, source.id
+    );
+    // Newest steps win: the tail is what the source is doing now.
+    let budget = SIDE_CHAT_PROGRESS_CHARS.saturating_sub(header.chars().count());
+    let mut kept: Vec<&String> = Vec::new();
+    let mut used = 0usize;
+    for line in lines.iter().rev() {
+        let cost = line.chars().count() + 1;
+        if used + cost > budget && !kept.is_empty() {
+            break;
+        }
+        used += cost;
+        kept.push(line);
+    }
+    kept.reverse();
+    let omitted = lines.len() - kept.len();
+    let mut body = String::new();
+    if omitted > 0 {
+        body.push_str(&format!("({omitted} earlier steps omitted.)\n"));
+    }
+    for line in kept {
+        body.push_str(line);
+        body.push('\n');
+    }
+    Some(format!("{header}\n\n{}", body.trim_end()))
+}
+
+/// A one-line, clipped description of a tool call for a side chat's progress
+/// digest.
+fn describe_tool_call(call: &ToolCall) -> String {
+    let clip = |text: &str| crate::sessions::clip_chars(text, 160);
+    match call {
+        ToolCall::Exec { command } => format!("exec `{}`", clip(command)),
+        ToolCall::ReadFile { path } => format!("read {path}"),
+        ToolCall::WriteFile { path, .. } => format!("write {path}"),
+        ToolCall::EditFile { path, .. } => format!("edit {path}"),
+        ToolCall::ApplyPatch { path } => path
+            .as_deref()
+            .map_or_else(|| "apply patch".to_owned(), |path| format!("patch {path}")),
+        ToolCall::Search { pattern, path } => path.as_deref().map_or_else(
+            || format!("search {}", clip(pattern)),
+            |path| format!("search {} in {path}", clip(pattern)),
+        ),
+        ToolCall::Glob { pattern } => format!("glob {}", clip(pattern)),
+        ToolCall::WebFetch { url, .. } => format!("fetch {url}"),
+        ToolCall::WebSearch { query } => format!("web search {}", clip(query)),
+        ToolCall::Todo { items } => format!("todo list ({} items)", items.len()),
+        ToolCall::Mcp { server, tool, .. } => format!("{server}.{tool}"),
+        ToolCall::Unknown { name, .. } => name.clone(),
+    }
+}
+
 /// An RPC rejection is scoped to the requested capability. Only a broken
 /// transport means the shared device link itself cannot carry other calls.
 fn should_invalidate_link(error: &RpcError) -> bool {
@@ -3653,6 +3796,16 @@ impl RpcService for EngineRpc {
                 // entry (system role, complete) so the copied history and the
                 // fork's first turn never share a row.
                 let marker_id = format!("fork:{}", chat.id);
+                // A `/btw` side chat is cut at the source's last completed
+                // reply; what the source is doing now would otherwise be
+                // invisible to it. Carry that as a bounded digest on the
+                // seam: the first provider turn reads it as history, and no
+                // client renders it (the seam is a divider).
+                let progress = if p.clean {
+                    side_chat_progress(&source, &entries[boundary + 1..])
+                } else {
+                    None
+                };
                 if !existing.iter().any(|e| e.id == marker_id) {
                     let source_title = source
                         .title
@@ -3670,6 +3823,7 @@ impl RpcService for EngineRpc {
                                 source_chat_id: source.id.clone(),
                                 source_title,
                                 clean: p.clean,
+                                progress,
                             }],
                             created_at: chrono::Utc::now().timestamp_millis(),
                             device_id: self.doc_host.device_id().to_owned(),

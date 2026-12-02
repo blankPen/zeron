@@ -41,10 +41,13 @@ Typing an unselected inline `/word` does not execute a local action.
 `/btw` and `/side` take the question as their argument. `/btw why is this test
 flaky?` opens a side chat in the right panel and sends only the question there;
 the command itself enters neither the parent's transcript nor its queue, and the
-parent keeps running as it was. The model reads the parent's context, while the
-side chat's own transcript starts empty, below the fork seam. Picked from the
-`/` menu, their trigger stays in the draft, so the question can follow it; a bare
-`/btw` keeps the draft and says to type a question.
+parent keeps running as it was. The model reads the parent's context, including
+a bounded snapshot of the reply the parent was still writing when the side chat
+opened (kept on the fork seam, never rendered in either transcript); it can also
+read the parent's latest state with the Zeron `read_chat` tool. The side chat's
+own transcript starts empty, below the fork seam. Picked from the `/` menu, their
+trigger stays in the draft, so the question can follow it; a bare `/btw` keeps
+the draft and says to type a question.
 
 | Harness | Additional provider commands |
 | --- | --- |
