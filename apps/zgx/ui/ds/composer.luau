@@ -763,7 +763,7 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?): Node
 		end)),
 		fixed_row(locale.t("ds.composer.project.label"), function(): Choice
 			local it = f()
-			return { value = it.device or "", label = it.device or "", icon = "monitor" }
+			if it.project then
 				return { value = it.project, label = it.project, hue = it.hue, src = it.src, emoji = it.emoji }
 			end
 			return worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" })
