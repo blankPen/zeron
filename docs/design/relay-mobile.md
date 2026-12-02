@@ -30,7 +30,7 @@ Everything below lives in `crates/client` and `crates/sync`, and runs the moment
 | The journal: kept in `chat_inbox` until a save covers it, replayed on open | `ViewerSink::relay_import`, `Persister::flush`, `load_local` |
 | Sends: outbox, then `enqueue` for a relayed chat whose host reads the queue, `push` otherwise | `ChatClient::push_kind`, `RelayHandle::set_queue_pushes` |
 | Catch-up by version exchange, with resumable transfers | `crates/sync/src/chat_relay.rs` |
-| Cloud checkpoints, at most one download per checkpoint, none off screen | `fetch_once`, `relay_defer_checkpoint`, `Room::set_route` |
+| Checkpoints, at most one download per checkpoint, none off screen | `fetch_once`, `relay_defer_checkpoint`, `Room::set_route` |
 | No serving other viewers: only the host can pull from a phone | `RelayHandle::set_serve_host_only` |
 | Following a generation flip, a host move, or a host losing the capability, without rejoining | `SessionCore::refresh_relay` |
 | Why an empty transcript is empty | `ComposerState::transcript_load` |
@@ -194,7 +194,7 @@ cargo test -p zeron-client --test relay
 inherited environment first: an engine with none of this set would touch production.
 
 ```sh
-# edge/public has to exist first: `npm run card-assets`, or an empty folder for this.
+# edge/public has to exist first: an empty folder is enough for this.
 (cd edge && npx wrangler dev --port 27650 --var AUTH_MODE:dev --var CHAT_RELAY_LAYER:1)
 python3 proxy.py 27660 27650   # any TCP forwarder you can kill, for playing a dead network
 
@@ -314,8 +314,7 @@ and the phone's own `docs.sqlite3` and the room's `/stats` read directly.
 | New build installed back over it | The room's list empties. Generation 3 in 5 s, stored rows for the 10-minute hold |
 | Fresh install, room has a checkpoint, host away | Loads it with one read, and three relaunches read nothing more. Then opens with no network |
 
-**Tests only:** a Cloud machine's checkpoint and sleep as a phone sees them (`a_sleeping_machines_checkpoint…`, `a_chat_off_screen…`,
-with a checkpoint a host posted, not a real sandbox), and a host losing the capability. A phone with the layer on against a real
+**Tests only:** a host losing the capability. A phone with the layer on against a real
 edge with the flag off, and against `main`'s edge from before the layer, passes `a_phone_with_the_layer_works_on_an_edge_without_it`
 with the real `Client` and real workerd, but not on a simulator.
 
@@ -329,5 +328,5 @@ with the real `Client` and real workerd, but not on a simulator.
 **Not run at all, for other reasons:**
 
 - A real agent. A fresh engine data dir with a real `HOME` snapshots real logins, so everything here used the mock harness.
-- A real Cloud machine with a phone on it, or an actual TestFlight binary. The old phone here is the app built from `main`.
+- An actual TestFlight binary. The old phone here is the app built from `main`.
 - `zeron-edge-p2p-test`: it needs an interactive WorkOS sign-in, so the rig used a local edge, tunnelled to the second machine.

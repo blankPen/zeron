@@ -184,7 +184,7 @@ impl Updates {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|d| !crate::sessions::is_cloud(d) && d["id"].as_str().is_some())
+                .filter(|d| d["id"].as_str().is_some())
                 .collect();
             let before = devices.len();
             devices.retain(|id, _| wanted.iter().any(|d| d["id"].as_str() == Some(id)));

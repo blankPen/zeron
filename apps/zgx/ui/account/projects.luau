@@ -57,8 +57,8 @@ end
 function M.clone(device: string, url: string, parent: string): any
 	return ui.call("projects.clone", with(device, { url = url, parent = parent }))
 end
--- (`repo`: a Cloud project's GitHub repository, `owner/name`: it has no
--- folder to read one from.)
+-- (`repo`: a project's GitHub repository, `owner/name`, for one made by a
+-- clone.)
 function M.create(device: string, path: string, git: boolean, repo: string?): any
 	return ui.call("projects.create", { device = device, path = path, git = git, repo = repo })
 end

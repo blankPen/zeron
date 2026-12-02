@@ -231,16 +231,6 @@ def main():
     # Android.
     (ROOT / "apps/android/app/src/main/res/drawable/ic_launcher_foreground.xml").write_text(android_foreground())
 
-    # The website. Tabs take favicon.svg, and the PNGs are for browsers that
-    # can't. Its pages are dark whatever the system's look, so their logos stay
-    # ivory: ink would vanish. The home-screen icon can't follow the system.
-    site = ROOT / "apps/landing/public"
-    (site / "favicon.svg").write_text(adaptive_favicon())
-    (site / "assets/icons/zeron-mark-solid-ivory.svg").write_text(logo_svg(IVORY))
-    rsvg(logo_svg(INK), 128).save(site / "assets/zeron-favicon-light.png")
-    rsvg(logo_svg(IVORY), 128).save(site / "assets/zeron-favicon-dark.png")
-    dark_icon.resize((180, 180), Image.LANCZOS).save(site / "assets/zeron-app-icon.png")
-
     # The logo the apps draw themselves. Desktop and zgx tint it, iOS and Android
     # take its shape only. After changing it, run apps/zgx/tools/icon_svgs.py.
     (ROOT / "assets/icons/zeron-logo.svg").write_text(logo_svg("currentColor"))

@@ -70,7 +70,7 @@ M.MENTIONS = MENTIONS
 local IMAGE_SHELL: Cargo = { id = "c-shell", kind = "image", name = "Screenshot 2026-10-30 at 11.42.07.png", src = "assets/composer/shell.png", meta = "PNG · 868 × 617" }
 local IMAGE_TRANSCRIPT: Cargo = { id = "c-transcript", kind = "image", name = "Screenshot 2026-10-30 at 11.43.52.png", src = "assets/composer/transcript.png", meta = "PNG · 868 × 617" }
 local IMAGE_ART: Cargo = { id = "c-art", kind = "image", name = "plate-1-night.jpg", src = "assets/art/plate-1-night.jpg", meta = "JPEG · 1.2 MB" }
-local IMAGE_FOREST: Cargo = { id = "c-forest", kind = "image", name = "forest-back.jpg", src = "assets/cards/forest/back.webp", meta = "JPEG · 640 KB" }
+local IMAGE_FOREST: Cargo = { id = "c-forest", kind = "image", name = "forest-back.jpg", src = "assets/pictures/wide.png", meta = "JPEG · 640 KB" }
 local FILE_DOCK: Cargo = { id = "c-dock", kind = "file", name = "composer_dock.rs", meta = "Rust · 48 KB" }
 local FILE_QUEUE: Cargo = { id = "c-queue", kind = "file", name = "message_queue.rs", meta = "Rust · 12 KB" }
 local FILE_THEME: Cargo = { id = "c-theme", kind = "file", name = "zeron-dark.json", meta = "JSON · 9 KB" }

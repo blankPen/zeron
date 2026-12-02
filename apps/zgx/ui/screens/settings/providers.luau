@@ -23,7 +23,6 @@ local prefs = require("@app/screens/settings/prefs")
 local registry = require("@account/registry")
 local add_agent = require("@app/screens/settings/add_agent")
 local sign_in_terminal = require("@app/screens/settings/sign_in_terminal")
-local cloud = require("@account/cloud")
 
 local M = {}
 
@@ -121,20 +120,6 @@ local function here(): string?
 	end
 	return nil
 end
--- Cloud, as one choice after the computers (never its machines): the
--- accounts every Cloud machine uses, kept by the vault, which the engine
--- answers for (crates/engine cloud_accounts: Claude Code and Codex, their
--- logins and API keys). Offered while Cloud is on.
-local CLOUD = "cloud"
-local function on_cloud(): boolean
-	return now().target == CLOUD
-end
-local function cloud_choice(): { any }
-	if cloud.on() or on_cloud() then
-		return { { value = CLOUD, label = ui.t("settings.providers.cloud"):get(), icon = "cloud" } }
-	end
-	return {}
-end
 -- The device shown: the engine's target, else this one.
 local function shown_device(): string?
 	return now().target or here()
@@ -142,9 +127,6 @@ end
 -- (In the locale shown: read where it's drawn.)
 local function device_name(): string
 	local id = shown_device()
-	if id == CLOUD then
-		return ui.t("settings.providers.cloud"):get()
-	end
 	for _, d in computers() do
 		if d.id == id then
 			return if d.here then ui.t("settings.providers.this_mac"):get() else d.name
@@ -154,11 +136,7 @@ local function device_name(): string
 end
 local function choose_device(id: string)
 	agents.target(if id == here() then nil else id)
-	-- (The registry as that device sees it: what it has added, its builds.
-	-- Cloud runs only Zeron's own.)
-	if id ~= CLOUD then
-		registry.load()
-	end
+	registry.load()
 end
 
 -- Which of the page's views shows: the agents, the registry ("add"), or
@@ -185,8 +163,7 @@ local function kind(): string
 	if s == "looking" or s == "unavailable" then
 		return s
 	end
-	-- (Cloud's page is another: its accounts, its keys, nothing to add.)
-	return if now().target == "cloud" then "cloud" else "found"
+	return "found"
 end
 
 -- Which agent's settings are open (none: "").
@@ -197,8 +174,7 @@ local shown_settings = ui.state("settings_agent_shown", "")
 -- The engine's native subagent settings: those it can switch, and those off.
 local subagents = ui.state("settings_subagents", nil :: { switchable: { string }, off: { string } }?)
 
--- An agent setting's call, for the device shown: Cloud's are the
--- account's, which this device's engine keeps for every Cloud machine.
+-- An agent setting's call, for the device shown.
 local function engine_params(params: { [string]: any }): { [string]: any }
 	local target = now().target
 	if target then
@@ -318,9 +294,6 @@ local function card(row: State<agents.Agent>): Node
 	-- no accounts, and signs in its own way. (Its updates come as any
 	-- agent's: the engine's update coordinator, the registry its feed.)
 	local from_registry = (first :: any).registry == true
-	-- Cloud's (made for it: the cards are keyed by the device shown): on
-	-- every Cloud machine, its accounts alone managed here.
-	local cloud_card = on_cloud()
 	-- The switch follows the engine; a flip goes to it, and its answer
 	-- comes back in the row.
 	local on = ui.use_state(first.enabled)
@@ -332,7 +305,7 @@ local function card(row: State<agents.Agent>): Node
 			if flipped ~= said then
 				on:set(said)
 			end
-		elseif flipped ~= said and not cloud_card then
+		elseif flipped ~= said then
 			agents.set_enabled(id, flipped)
 		end
 	end)
@@ -348,7 +321,6 @@ local function card(row: State<agents.Agent>): Node
 			return (row:get() :: any).updating == true
 		end,
 		sign_in_only = from_registry,
-		fixed = cloud_card,
 		login_note = function(): string?
 			return (row:get() :: any).login_note
 		end,
@@ -428,7 +400,7 @@ local function card(row: State<agents.Agent>): Node
 			end
 			return nil
 		end,
-		-- (On Cloud too: how each agent runs there, for every Cloud machine.)
+		-- (How each agent runs, on the device shown.)
 		settings = true,
 		on_settings = function()
 			load_subagents()
@@ -440,13 +412,9 @@ local function card(row: State<agents.Agent>): Node
 		on_add = function()
 			agents.sign_in(id)
 		end,
-		-- On Cloud: whether it takes a sign-in or a key there, and how it
-		-- signs in where that's its own.
+		-- Whether it takes a sign-in or a key.
 		can_add = function(): boolean
 			return (row:get() :: any).can_add ~= false
-		end,
-		note = function(): string?
-			return (row:get() :: any).cloud_note
 		end,
 		-- An agent with a login per model provider: its accounts by provider,
 		-- each group adding its own.
@@ -461,8 +429,8 @@ local function card(row: State<agents.Agent>): Node
 		on_add_to = function(provider: string)
 			agents.sign_in_to(id, provider)
 		end,
-		-- API keys: typed on this Mac for this Mac's agents, or for Cloud's
-		-- (kept by its vault, never on this Mac); never for another computer.
+		-- API keys: typed on this Mac for this Mac's agents, never for
+		-- another computer.
 		on_add_key = function(provider: string, key: string, name: string?): any
 			return agents.add_key(id, provider, key, name)
 		end,
@@ -470,13 +438,8 @@ local function card(row: State<agents.Agent>): Node
 			return agents.rename(id, acc.id, name)
 		end,
 		keys_here = function(): boolean
-			return agents.now:get().target == nil or on_cloud()
+			return agents.now:get().target == nil
 		end,
-		keys_kept = if cloud_card
-			then function(): string
-				return ui.t("settings.providers.cloud_key_kept"):get()
-			end
-			else nil,
 		key_request = function(): string?
 			local agent, provider = string.match(agents.key_request:get(), "^([^:]+):(.+)$")
 			return if agent == id then provider else nil
@@ -539,8 +502,7 @@ local function cards(): Node
 			ui.each(ui.computed(installed), function(_a: agents.Agent, _i: number, row: State<agents.Agent>): Node
 				return card(row)
 			end, {
-				-- (By the device shown too: a card is made for its device,
-				-- Cloud's unlike a computer's.)
+				-- (By the device shown too: a card is made for its device.)
 				key = function(a: agents.Agent): string
 					return `{now().target or ""}|{a.id}`
 				end,
@@ -620,9 +582,6 @@ local function body(k: string): Node
 		return ds.ProviderCard.Unavailable(function()
 			return device_name()
 		end, agents.load)
-	end
-	if k == "cloud" then
-		return ui.column { w_full = true, gap = "$space.6", cards() }
 	end
 	return ui.column { w_full = true, gap = "$space.6", cards(), more() }
 end
@@ -796,11 +755,7 @@ local function settings_dialog(): Node
 	return ds.Dialog {
 		open = open,
 		title = ui.t("settings.providers.agent_settings"),
-		body = (function(): string
-			return if on_cloud()
-				then ui.t("settings.providers.dialog_body_cloud"):get()
-				else ui.t("settings.providers.dialog_body", { device = device_name() }):get()
-		end) :: any,
+		body = ui.t("settings.providers.dialog_body", { device = device_name() }) :: any,
 		size = "md",
 		cancel = false,
 		confirm = { label = ui.t("settings.providers.done") :: any },
@@ -912,9 +867,9 @@ local function settings_dialog(): Node
 					description = ui.t("settings.providers.skills_separate.description"),
 					control = ds.Switch { value = separate, label = ui.t("settings.providers.skills_separate.label"), on_change = completion("separate") },
 				},
-				-- (Not on Cloud, whose agents Zeron keeps current.)
+				-- (One of your own isn't updated by Zeron: no policy.)
 				ds.Settings.Later(function()
-					return not own() and not on_cloud()
+					return not own()
 				end, ds.Settings.Row {
 					label = ui.t("settings.providers.updates"),
 					description = function()
@@ -983,7 +938,7 @@ local function agents_page(): Node
 		-- Agents are per device: which one's (a choice once there's more
 		-- than this one).
 		-- (The same choice as Plugins': screens/settings/devices.)
-		trail = devices_page.picker(shown_device, choose_device, cloud_choice),
+		trail = devices_page.picker(shown_device, choose_device),
 		-- (At the top right, on the title's line, as Plugins' is.)
 		trail_top = true,
 		ui.presence(kind, body, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" }),
@@ -1008,10 +963,6 @@ function M.view(): Node
 	-- (Once a visit: a hot reload doesn't ask again.) The page opens on the
 	-- agents; the registry is looked at too, for what it has to add.
 	visits.once("providers", function()
-		-- (Whether Cloud is on, for its choice.)
-		if cloud.now:peek().phase == "unknown" then
-			cloud.load()
-		end
 		agents.load()
 		registry.load()
 		if view:peek() ~= "agents" then

@@ -56,7 +56,6 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,26 +79,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import sh.zeron.android.core.AppModel
-import sh.zeron.android.core.CloudStore
 import sh.zeron.android.core.WallpaperStore
-import sh.zeron.android.core.signInToCloud
 import sh.zeron.android.design.LocalDarkTheme
 import sh.zeron.android.design.ThemeMode
 import sh.zeron.android.design.ZIcon
 import sh.zeron.android.design.ZIcons
-import kotlin.coroutines.cancellation.CancellationException
 
 /** First run, in the desktop's steps (iOS `OnboardingViewController.Step`). */
 private enum class OnboardingStep(val label: String) {
-    Appearance("appearance"), Sync("sync"), Github("github"), Agents("agents"), Notifications("notifications"), Done("done");
+    Appearance("appearance"), Sync("sync"), Agents("agents"), Notifications("notifications"), Done("done");
 
-    /** "2 of 5" (Done has no number). */
+    /** "2 of 4" (Done has no number). */
     val number: Int? get() = if (this == Done) null else ordinal + 1
     val previous: OnboardingStep? get() = entries.getOrNull(ordinal - 1)
     val next: OnboardingStep get() = entries.getOrNull(ordinal + 1) ?: Done
 
     companion object {
-        const val TOTAL = 5
+        const val TOTAL = 4
         fun named(name: String?) = entries.firstOrNull { it.label == name }
     }
 }
@@ -130,31 +126,21 @@ private fun join(names: List<String>): String = when (names.size) {
 
 /**
  * First run (iOS `OnboardingViewController`): make it yours (a look and a
- * new-chat wallpaper), sync, connect GitHub, your agents, notifications,
- * then "You're all set". Opens on GitHub after signing in (or on `step`);
- * everything can be changed later in Settings. `onFinish(true)` asks for the
- * new-session page.
+ * new-chat wallpaper), sync, your agents, notifications, then "You're all
+ * set". Opens on the agents step after signing in (or on `step`); everything
+ * can be changed later in Settings. `onFinish(true)` asks for the new-session
+ * page.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OnboardingScreen(model: AppModel, step: String?, onFinish: (startSession: Boolean) -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
-    val cloud = model.cloud
-    var current by rememberSaveable { mutableStateOf(OnboardingStep.named(step) ?: OnboardingStep.Github) }
-    var github by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { if (model.client.value != null) cloud.refresh() }
-    // The edge has answered that this account has no Cloud: its step (GitHub) and lines are left out.
-    val cloudWithheld = cloud.info != null && !model.cloudOffered
-    LaunchedEffect(cloudWithheld, current) { if (current == OnboardingStep.Github && cloudWithheld) current = OnboardingStep.Agents }
+    var current by rememberSaveable { mutableStateOf(OnboardingStep.named(step) ?: OnboardingStep.Agents) }
 
     fun go(to: OnboardingStep) {
         view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        current = if (to == OnboardingStep.Github && cloudWithheld) {
-            if (current.ordinal > to.ordinal) OnboardingStep.Sync else OnboardingStep.Agents
-        } else {
-            to
-        }
+        current = to
     }
 
     fun finish(startSession: Boolean) {
@@ -197,10 +183,9 @@ fun OnboardingScreen(model: AppModel, step: String?, onFinish: (startSession: Bo
                     when (page) {
                         OnboardingStep.Appearance -> AppearancePage(model)
                         OnboardingStep.Sync -> SyncPage(model)
-                        OnboardingStep.Github -> GithubPage(model) { github = true }
-                        OnboardingStep.Agents -> AgentsPage(model, cloudWithheld)
+                        OnboardingStep.Agents -> AgentsPage(model)
                         OnboardingStep.Notifications -> NotificationsPage()
-                        OnboardingStep.Done -> DonePage(model, cloudWithheld, ::finish)
+                        OnboardingStep.Done -> DonePage(model, ::finish)
                     }
                 }
             }
@@ -213,12 +198,7 @@ fun OnboardingScreen(model: AppModel, step: String?, onFinish: (startSession: Bo
                     Spacer(Modifier.weight(1f))
                     when (current) {
                         OnboardingStep.Appearance -> Forward("Continue") { go(OnboardingStep.Sync) }
-                        OnboardingStep.Sync -> Forward("Continue") { go(OnboardingStep.Github) }
-                        OnboardingStep.Github -> if (cloud.githubConnected) {
-                            Forward("Continue") { go(OnboardingStep.Agents) }
-                        } else {
-                            Ghost("Skip for now") { go(OnboardingStep.Agents) }
-                        }
+                        OnboardingStep.Sync -> Forward("Continue") { go(OnboardingStep.Agents) }
                         OnboardingStep.Agents -> Forward("Continue") { go(OnboardingStep.Notifications) }
                         OnboardingStep.Notifications -> {
                             Ghost("Not now") { go(OnboardingStep.Done) }
@@ -234,13 +214,6 @@ fun OnboardingScreen(model: AppModel, step: String?, onFinish: (startSession: Bo
                 }
             }
         }
-    }
-
-    if (github) {
-        GitHubConnectSheet(model, onDismiss = { github = false }, onConnected = {
-            github = false
-            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        })
     }
 }
 
@@ -262,7 +235,7 @@ private fun WallpaperBackdrop(store: WallpaperStore, softened: Boolean) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = veil)))
 }
 
-/** The desktop's progress: a short bar per step, then "2 of 5". */
+/** The desktop's progress: a short bar per step, then "2 of 4". */
 @Composable
 private fun Progress(number: Int?, modifier: Modifier = Modifier) {
     Row(modifier.heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -318,7 +291,7 @@ private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 private fun InfoRows(rows: List<Triple<Int, String, String>>) {
     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         rows.forEachIndexed { i, (icon, title, detail) ->
-            CloudRow(i, rows.size, title, detail, leading = { IconTile(icon) })
+            SettingsRow(i, rows.size, title, detail, leading = { IconTile(icon) })
         }
     }
 }
@@ -372,7 +345,7 @@ private fun AppearancePage(model: AppModel) {
             }
         }
         val rows = if (wallpaper.set) 2 else 1
-        CloudRow(
+        SettingsRow(
             0, rows,
             if (wallpaper.set) wallpaper.name ?: "Wallpaper" else "No wallpaper",
             "Shows behind every new chat.",
@@ -385,7 +358,7 @@ private fun AppearancePage(model: AppModel) {
         )
         if (wallpaper.set) {
             Box {
-                CloudRow(
+                SettingsRow(
                     1, rows, "Background effect", WallpaperStore.detail(wallpaper.effect),
                     leading = { IconTile(ZIcons.Magic) },
                     trailing = { RowButton(WallpaperStore.label(wallpaper.effect), prominent = false) { effects = true } },
@@ -412,7 +385,6 @@ private fun SyncPage(model: AppModel) {
         listOf(
             Triple(ZIcons.Phone, "On every device", "Pick up a chat on your phone or another computer, right where you left it."),
             Triple(ZIcons.Laptop, "Run agents anywhere", "Start work on any of your machines from whichever one you're at."),
-            Triple(ZIcons.Cloud, "Zeron Cloud", "Hand chats to cloud machines that keep going while your computer sleeps."),
         ),
     )
     val email = model.credentials.profile.email
@@ -423,42 +395,12 @@ private fun SyncPage(model: AppModel) {
     )
 }
 
-@Composable
-private fun GithubPage(model: AppModel, onConnect: () -> Unit) {
-    val cloud = model.cloud
-    Heading(
-        "Connect GitHub",
-        "Cloud agents work in your repositories on machines of their own. Connect GitHub so they can clone and push — or skip and do it later in Settings → Cloud.",
-    )
-    if (cloud.githubConnected) {
-        val n = cloud.repos?.size ?: 0
-        CloudRow(
-            0, 1,
-            cloud.githubAccount?.let { "@$it" } ?: "GitHub",
-            if (n == 1) "1 repository" else "$n repositories",
-            leading = { IconTile(ZIcons.GitHub) },
-            trailing = { DoneLabel("Connected") },
-        )
-    } else {
-        CloudRow(
-            0, 1, "GitHub", "Clone and push from Cloud",
-            leading = { IconTile(ZIcons.GitHub) },
-            trailing = { RowButton("Connect", prominent = true, onClick = onConnect) },
-        )
-    }
-}
-
 /**
- * The agents Zeron can run: Cloud's (signed in from here, with your own
- * subscriptions) and the ones found on each of your computers.
+ * The agents Zeron can run, found on each of your computers.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AgentsPage(model: AppModel, cloudWithheld: Boolean) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val scope = rememberCoroutineScope()
-    val cloud = model.cloud
+private fun AgentsPage(model: AppModel) {
     val workspace by model.workspace.collectAsState()
     val hosts = workspace?.devices.orEmpty().filter { it.isExecutionHost }
     val client by model.client.collectAsState()
@@ -474,55 +416,19 @@ private fun AgentsPage(model: AppModel, cloudWithheld: Boolean) {
             value = out.toMap()
         }
     }
-    val cloudShown = model.cloudOffered && !cloudWithheld
     val names = found.values.filterNotNull().flatten().distinct()
     val detail = when {
-        cloudShown -> "Cloud runs ${join(CloudStore.agents.map { it.name })} with your own subscriptions. Sign in to any you'd like to use."
         hosts.isEmpty() -> "Zeron runs the coding agents you already use. Install Zeron on a computer and they'll show up here."
         found.values.any { it == null } -> "Looking for coding agents…"
         names.isEmpty() -> "Zeron runs the coding agents you already use, and none are on your computers yet."
         else -> "Found ${if (names.size > 3) "${names.size} agents" else join(names)} on your computers. Turn them on or off any time in Settings → Providers."
     }
     Heading("Your agents", detail)
-    if (cloudShown) {
-        var signingIn by remember { mutableStateOf<String?>(null) }
-        Group("Cloud") {
-            CloudStore.agents.forEachIndexed { i, agent ->
-                val active = cloud.activeAccount(agent)
-                CloudRow(
-                    i, CloudStore.agents.size, agent.name,
-                    active?.let { it.email ?: it.displayName ?: if (it.kind == "key") agent.keyName else "Signed in" } ?: "Not signed in",
-                    leading = { AgentTile(agent.harness) },
-                    trailing = {
-                        when {
-                            signingIn == agent.harness -> LoadingIndicator(Modifier.size(32.dp))
-                            active != null -> DoneLabel("Ready")
-                            else -> RowButton("Sign in", prominent = true) {
-                                signingIn = agent.harness
-                                scope.launch {
-                                    try {
-                                        model.signInToCloud(context, agent)
-                                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                                    } catch (e: CancellationException) {
-                                        // The sign-in page was closed.
-                                    } catch (e: Exception) {
-                                        model.toast(CloudStore.message(e))
-                                    } finally {
-                                        signingIn = null
-                                    }
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
     if (hosts.isNotEmpty()) {
         Group("Your computers") {
             hosts.forEachIndexed { i, host ->
                 val agents = found[host.id]
-                CloudRow(
+                SettingsRow(
                     i, hosts.size, host.name,
                     when {
                         agents == null -> "Looking for agents…"
@@ -554,8 +460,7 @@ private fun NotificationsPage() {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DonePage(model: AppModel, cloudWithheld: Boolean, finish: (Boolean) -> Unit) {
-    val cloud = model.cloud
+private fun DonePage(model: AppModel, finish: (Boolean) -> Unit) {
     val appearance by model.appearance.collectAsState()
     val wallpaper by model.wallpaper.state.collectAsState()
     Spacer(Modifier.height(12.dp))
@@ -568,8 +473,7 @@ private fun DonePage(model: AppModel, cloudWithheld: Boolean, finish: (Boolean) 
         Text("You're all set", style = MaterialTheme.typography.headlineMediumEmphasized, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(
-            if (cloudWithheld) "Pick a project and start a session on any of your computers."
-            else "Pick a project and start a session — on any of your computers, or on Cloud.",
+            "Pick a project and start a session on any of your computers.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -583,11 +487,6 @@ private fun DonePage(model: AppModel, cloudWithheld: Boolean, finish: (Boolean) 
     val lines = buildList {
         add("Appearance" to if (wallpaper.set) "$style · Wallpaper" else style)
         add("Sync" to (model.credentials.profile.email?.let { "Signed in as $it" } ?: "Signed in"))
-        if (!cloudWithheld) {
-            val agents = CloudStore.agents.filter { cloud.activeAccount(it) != null }.map { it.name }
-            add("GitHub" to if (cloud.githubConnected) "Connected" else "Not yet · Settings → Cloud")
-            add("Cloud agents" to if (agents.isEmpty()) "Not yet · Settings → Providers" else join(agents))
-        }
     }
     Surface(shape = RoundedCornerShape(24.dp), color = cardColor(), modifier = Modifier.fillMaxWidth()) {
         Column {

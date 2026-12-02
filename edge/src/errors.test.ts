@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { isAdminAllowed, signCookiePayload, verifyCookiePayload } from "./admin-auth";
 import {
   buildFtsQuery,
   computeFingerprint,
@@ -68,34 +67,5 @@ describe("error scrubbing & fingerprinting", () => {
     expect(buildFtsQuery("   ")).toBeNull();
     expect(buildFtsQuery("duplicate virtual list")).toBe('"duplicate"* AND "virtual"* AND "list"*');
     expect(buildFtsQuery('compose.rs:4715 "alice@zeron.sh"')).toBe('"compose.rs:4715"* AND "alice@zeron.sh"*');
-  });
-});
-
-describe("admin WorkOS authorization (ADMIN_ACCESS)", () => {
-  it("fails closed in production when ADMIN_ACCESS is unset, allows in dev", () => {
-    expect(isAdminAllowed({ AUTH_MODE: "workos" }, { userId: "user_1", email: "a@zeron.sh" })).toBe(false);
-    expect(isAdminAllowed({ AUTH_MODE: "workos", ADMIN_ACCESS: "   " }, { userId: "user_1", email: "a@zeron.sh" })).toBe(false);
-    expect(isAdminAllowed({ AUTH_MODE: "dev" }, { userId: "user_1", email: "a@zeron.sh" })).toBe(true);
-  });
-
-  it("matches by WorkOS user id, exact email, @domain, and org id", () => {
-    const env = {
-      AUTH_MODE: "workos",
-      ADMIN_ACCESS: "user_founder, Alice@Example.com, @zeron.sh, org_staff"
-    };
-    expect(isAdminAllowed(env, { userId: "user_founder", email: "other@gmail.com" })).toBe(true);
-    expect(isAdminAllowed(env, { userId: "user_2", email: "alice@example.com" })).toBe(true);
-    expect(isAdminAllowed(env, { userId: "user_3", email: "bob@ZERON.SH" })).toBe(true);
-    expect(isAdminAllowed(env, { userId: "user_4", email: "contractor@ext.io", orgIds: ["org_staff"] })).toBe(true);
-    expect(isAdminAllowed(env, { userId: "user_5", email: "evil@notzeron.sh", orgIds: ["org_other"] })).toBe(false);
-    expect(isAdminAllowed(env, { userId: "user_6", email: "@zeron.sh" })).toBe(false);
-  });
-
-  it("signs and verifies session cookies with tamper detection", async () => {
-    const signed = await signCookiePayload("secret-1", { userId: "user_1", exp: 123 });
-    expect(await verifyCookiePayload("secret-1", signed)).toEqual({ userId: "user_1", exp: 123 });
-    expect(await verifyCookiePayload("secret-2", signed)).toBeUndefined();
-    expect(await verifyCookiePayload("secret-1", `${signed}x`)).toBeUndefined();
-    expect(await verifyCookiePayload("secret-1", "malformed")).toBeUndefined();
   });
 });

@@ -129,7 +129,7 @@ local function status_for(i: number): FileTree.Status?
 	end
 	return nil
 end
-local WORDS = { "auth", "billing", "cache", "config", "editor", "events", "files", "graph", "index", "layout", "mesh", "net", "parse", "query", "render", "search", "store", "sync", "theme", "worker" }
+local WORDS = { "auth", "batching", "cache", "config", "editor", "events", "files", "graph", "index", "layout", "mesh", "net", "parse", "query", "render", "search", "store", "sync", "theme", "worker" }
 local function large(): FileTree.Model
 	if large_model then
 		return large_model

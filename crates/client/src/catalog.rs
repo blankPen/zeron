@@ -147,8 +147,9 @@ const CODEX_XHIGH: &[&str] = &["low", "medium", "high", "xhigh"];
 
 /// Static fallback = the engine's `default_enabled()` pair. ACP agents
 /// appear only through a device's live catalog (opt-in per device).
-/// A device's agents, when they're known without asking it: a Cloud device's
-/// (the account's, or a session's machine) are Claude Code and Codex.
+/// A device's agents, when they're known without asking it: a legacy Cloud
+/// device row's (the account's, or a session's machine) are Claude Code and
+/// Codex. Such a row only outlives the Cloud sandbox in old registries.
 pub fn harnesses_without_asking(device_id: &str) -> Option<Vec<HarnessInfo>> {
     zeron_proto::is_cloud_device(device_id, "").then(fallback_harnesses)
 }

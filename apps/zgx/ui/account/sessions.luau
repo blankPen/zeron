@@ -8,9 +8,7 @@
 --                            projects, chats, archived, places, places_ready }
 --   sessions.create(req)   a new chat: a promise of its id
 --                          ({ project?, device?, config?, branch?, cwd?, title?,
---                          parent? }: with `parent`, a side chat of it, where it is;
---                          with `cloud`, on a Cloud machine of its own: a
---                          promise of { id, cwd }, or why not in words)
+--                          parent? }: with `parent`, a side chat of it, where it is)
 --   sessions.fork(source, parent?, id?)  a side chat starting as a copy of
 --                          `source` (Fork chat): a promise of its id, or the
 --                          engine's words for why not
@@ -24,8 +22,8 @@
 --   sessions.rename_device(id, name)  a promise (Settings → Devices)
 --   sessions.remove_device(id)  another of your devices off the account, on
 --                          every device: a promise, refused "here" (this
---                          one), "online" (it's on now), "cloud", "outdated"
---                          or "offline"; its sessions and projects stay
+--                          one), "online" (it's on now), "outdated" or
+--                          "offline"; its sessions and projects stay
 --   sessions.rename_project_or_say(id, name)  rename_project, as a promise
 --   sessions.delete(id)    gone for good: a promise
 --   sessions.deleted_with(id)  what its delete takes with it: a promise of
@@ -107,8 +105,7 @@ export type Child = {
 	-- At work (or asking): since when, in Unix seconds.
 	since: number?,
 }
--- `github`: its GitHub repository (`owner/name`), the one a Cloud chat of it
--- clones.
+-- `github`: its GitHub repository (`owner/name`).
 -- A project's chosen picture: an emoji, or an uploaded image's https URL,
 -- on a palette hue (each optional; none of them is no icon).
 export type ProjectIcon = { emoji: string?, image: string?, hue: string? }
@@ -117,9 +114,7 @@ export type Project = { id: string, name: string, device: string, path: string, 
 -- again as that changes; `seen`: while it's away, its last beat, in unix
 -- seconds ("last seen …"; online, none: its beat moves every few seconds and
 -- shows nowhere).
--- `cloud`: one of Cloud's (the account's, or a session's machine): never a
--- device to pick.
-export type Device = { id: string, name: string, platform: string, here: boolean, online: boolean?, seen: number?, version: string?, cloud: boolean? }
+export type Device = { id: string, name: string, platform: string, here: boolean, online: boolean?, seen: number?, version: string? }
 export type Section = { id: string, name: string, sessions: { string }, collapsed: boolean? }
 export type Places = { pinned: { string }, sections: { Section } }
 export type Now = {
@@ -298,14 +293,13 @@ function M.place(places: Places)
 	ui.invoke("sessions.places", places)
 end
 
--- Your own computers among the devices: not a Cloud session's machine (it
--- belongs to its session) and, with `computers_only`, not a phone. This
--- one first.
+-- Your own computers among the devices; with `computers_only`, not a
+-- phone. This one first.
 function M.computers(devices: { Device }?, computers_only: boolean?): { Device }
 	local out: { Device } = {}
 	for _, d in devices or {} do
 		local phone = d.platform == "ios" or d.platform == "android"
-		if not d.cloud and d.platform ~= "cloud" and not (computers_only and phone) then
+		if not (computers_only and phone) then
 			table.insert(out, if d.here then 1 else #out + 1, d)
 		end
 	end

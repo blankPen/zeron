@@ -204,14 +204,6 @@
     "account_row": {
       "settings": "Settings"
     },
-    "card_actions": {
-      "share_x": "Share on X",
-      "shared": "Shared",
-      "copy_link": "Copy link",
-      "copied": "Copied",
-      "save_image": "Save image",
-      "group": "Share your card"
-    },
     "file_viewer": {
       "status": {
         "modified": "Modified",
@@ -364,11 +356,6 @@
     },
     "layout": {
       "breadcrumbs": "Breadcrumbs"
-    },
-    "org_list": {
-      "invited": "{from} invited you",
-      "decline": "Decline",
-      "accept": "Accept"
     },
     "title_bar": {
       "toggle_sidebar": "Toggle sidebar",
@@ -541,23 +528,6 @@
       "files_match": "{n} of {total} files match",
       "filter": "Filter files"
     },
-    "github_block": {
-      "connecting": "Connecting GitHub",
-      "contacting": "Contacting GitHub…",
-      "waiting": "Waiting for you to approve on GitHub…",
-      "expired": "The code expired before it was approved.",
-      "not_connected": "Not connected",
-      "connect": "Connect",
-      "disconnect": "Disconnect",
-      "copy_code": "Copy GitHub code {code}",
-      "enter_code": "Enter this code on GitHub",
-      "approve": "Approve Zeron there. This page moves on by itself.",
-      "open_github": "Open GitHub",
-      "repositories": "{n, plural, one {1 repository} other {# repositories}}",
-      "no_repositories": "No repositories selected yet",
-      "and_more": "{first} and {n} more",
-      "choose": "Choose on GitHub"
-    },
     "lightbox": {
       "image_copied": "Image copied",
       "copy_failed": "Couldn't copy the image",
@@ -610,13 +580,6 @@
         "worktree_hint": "An isolated copy, on a branch of its own."
       },
       "work_in": "Work in",
-      "reach": {
-        "label": "Reaches",
-        "devices": "All devices",
-        "devices_hint": "Works with your other devices: their chats, and commands on them.",
-        "isolated": "Isolated",
-        "isolated_hint": "Only its own machine and the chats it starts."
-      },
       "project": {
         "label": "Project",
         "search": "Search projects…",
@@ -952,7 +915,6 @@
       "use_reset": "Use a reset",
       "connect": "Connect a {name} account",
       "add_account": "Add account",
-      "how_it_signs_in": "How it signs in on Cloud",
       "signing_in_to": "Signing in to {name}",
       "signing_in_hint": "Waiting for you to finish in the browser. Nothing changes until you switch.",
       "signing_in": "Signing in",
@@ -1193,7 +1155,7 @@
       "keep_chats_local": {
         "label": "Keep chats on this device",
         "description": "Stay signed in, but this device's chats, chat list and projects aren't synced to Zeron's servers. Your other devices won't see them, and this one won't see theirs. Zeron restarts its engine to switch.",
-        "terms": "sync synced local only offline private privacy server cloud upload chats transcripts devices"
+        "terms": "sync synced local only offline private privacy server upload chats transcripts devices"
       },
       "links_in": {
         "external": "Your default browser.",
@@ -1225,7 +1187,6 @@
       "commit_credit": {
         "label": "Credit Zeron in commits",
         "terms": "co-author coauthor attribution bot commit message",
-        "cloud": "Always on for Cloud",
         "on": "Agents' commits add zeronsh[bot] as a co-author"
       },
       "keep_running": {
@@ -1598,7 +1559,6 @@
         "off_note": "New versions aren't looked for."
       },
       "dialog_body": "On {device}. Changes apply as you make them.",
-      "dialog_body_cloud": "For every Cloud chat, on whichever machine runs it. Changes apply as you make them.",
       "done": "Done",
       "updates": "Updates",
       "description": "The coding agents on a device, and the accounts they sign in with.",
@@ -1694,8 +1654,6 @@
         "remove_row_description": "Chats that used it stay."
       },
       "couldnt_switch": "Couldn't switch accounts",
-      "cloud": "Cloud",
-      "cloud_key_kept": "Kept in Zeron's vault for Cloud, never on this Mac. Every Cloud machine uses it from its next turn, wherever no sign-in is in use.",
       "zeron_mcp_only": {
         "label": "Only Zeron's MCP servers",
         "description": "Hide {name}'s own MCP servers and connectors, so it uses the ones in Settings → MCP without duplicates or extra tokens.",
@@ -1757,7 +1715,6 @@
       },
       "find": "Find a project",
       "add": "Add project",
-      "cloud": "Cloud",
       "device_gone": "A removed device",
       "its_device": "its device",
       "sessions": "{n, plural, one {# session} other {# sessions}}",
@@ -1786,72 +1743,6 @@
       "nothing_found": "No projects match",
       "nothing_found_body": "Try another name or folder.",
       "offline_title": "Can't show your projects"
-    },
-    "members": {
-      "title": "Members",
-      "terms": "organization team people workspace seats",
-      "org_section": "Organization",
-      "org_name": {
-        "label": "Organization name",
-        "terms": "rename team workspace"
-      },
-      "people": {
-        "label": "Members",
-        "terms": "people team roles admin remove"
-      },
-      "invite": {
-        "label": "Invite",
-        "terms": "invite add teammates email"
-      },
-      "invitations": {
-        "label": "Invitations",
-        "terms": "pending resend revoke invites",
-        "description": "Each holds until it's accepted or it expires."
-      },
-      "admin": "Admin",
-      "member": "Member",
-      "someone": "Someone",
-      "more_for": "More for {name}",
-      "you": "You",
-      "role_of": "{name}'s role",
-      "remove_from_org": "Remove from organization",
-      "invited_on": "Invited {day} · Member",
-      "invited": "Invited · Member",
-      "expired": "Expired",
-      "resend": "Resend",
-      "revoke": "Revoke",
-      "couldnt_load": "Couldn't load members",
-      "couldnt_load_body": "Your team's access hasn't changed.",
-      "nobody": "No one by that name",
-      "nobody_admin": "Check the spelling, or invite them.",
-      "nobody_member": "Check the spelling.",
-      "invite_someone": "Invite someone",
-      "bad_address": "One address doesn't look right.",
-      "sent": "{n, plural, one {# invite sent} other {# invites sent}}",
-      "sent_body": "They'll get an email from Zeron.",
-      "exists_one": "Already a member or invited.",
-      "exists_many": "These are already members or invited.",
-      "some_failed": "Some couldn't be sent. Check them and try again.",
-      "remove_name": "Remove {name}?",
-      "remove_them": "Remove them?",
-      "remove_body": "They lose access to the organization at once. Chats they started stay with the team.",
-      "remove": "Remove",
-      "invite_to": "Invite to {org}",
-      "invite_teammates": "Invite your teammates",
-      "invite_body": "They join as members. Each gets an email from Zeron.",
-      "send_invites": "Send invites",
-      "addresses": "Email addresses",
-      "addresses_hint": "Enter or a comma adds another.",
-      "couldnt_load_org": "Couldn't load your organization",
-      "couldnt_load_org_body": "Check your connection and try again.",
-      "no_org": "No organization yet",
-      "no_org_body": "Sign in again to make one or join one.",
-      "name": "Name",
-      "name_admin": "How it shows to everyone in it.",
-      "name_member": "Only an admin can rename it.",
-      "everyone_in": "Everyone in {org}, and what they can do here.",
-      "everyone": "Everyone in your organization.",
-      "find": "Find someone"
     },
     "about": {
       "title": "About & updates",
@@ -1964,8 +1855,6 @@
       "delete_all": "Delete all",
       "delete_all_title": "Delete all archived sessions?",
       "sessions": "{n, plural, one {# archived session} other {# archived sessions}}",
-      "its_machine": " and its Cloud machine",
-      "machines": "{n, plural, one {, and # Cloud machine,} other {, and # Cloud machines,}}",
       "delete_all_body": "{what} will be permanently deleted. This can’t be undone.",
       "couldnt_delete": "{n, plural, one {Couldn’t delete # archived session. Try again.} other {Couldn’t delete # archived sessions. Try again.}}",
       "show_more": "Show more"
@@ -1976,9 +1865,7 @@
       "group": {
         "personal": "Personal",
         "devices": "Devices",
-        "organization": "Organization",
         "workspace": "Workspace",
-        "cloud": "Cloud",
         "customize": "Customize",
         "plugins": "Plugins",
         "browser": "Browser"
@@ -1986,179 +1873,21 @@
     },
     "store": {
       "says": {
-        "refused": "Only an admin of the organization can do that.",
-        "self": "You can't change your own membership here.",
         "not_found": "That's already gone.",
         "invalid": "That doesn't look right.",
         "too_large": "That picture is too large. Try a smaller one.",
-        "last_admin": "You're the only admin of your organization. Make someone else an admin first.",
-        "busy": "Someone in your organization is changing roles right now. Try again in a moment.",
         "try_again": "Your account couldn't be deleted just now. Nothing was removed. Try again in a moment.",
         "timed_out": "Signing in again took too long, so nothing was deleted. Try again."
       },
       "couldnt_save_name": "Couldn't save your name",
-      "couldnt_rename_org": "Couldn't rename the organization",
-      "couldnt_remove": "Couldn't remove {name}",
-      "couldnt_remove_them": "Couldn't remove them",
-      "couldnt_change_role": "Couldn't change their role",
-      "couldnt_revoke": "Couldn't revoke the invitation",
-      "invitation_resent": "Invitation sent again",
-      "couldnt_resend": "Couldn't send it again",
       "couldnt_save_title": "Couldn't save your title",
       "couldnt_change_photo": "Couldn't change your photo",
       "couldnt_remove_photo": "Couldn't remove your photo"
     },
-    "cloud": {
-      "title": "Cloud",
-      "terms": "cloud sandboxes remote machines run agents github repositories usage credits",
-      "description": "Run agents on machines of their own, in your GitHub repositories.",
-      "credit": "{number} credit",
-      "credits": "{number} credits",
-      "range": {
-        "7d": "Last 7 days",
-        "30d": "Last 30 days",
-        "month": "This month",
-        "last_month": "Last month",
-        "90d": "Last 90 days"
-      },
-      "bar": {
-        "label": "{day}, {credits}",
-        "tooltip": "{day} · {credits}"
-      },
-      "usage": {
-        "title": "Usage",
-        "terms": "credits used spent minutes chart days range",
-        "description": "Credits Cloud chats used. A credit is a minute of a small machine.",
-        "used": "{credits} used",
-        "reading": "Reading usage…",
-        "failed": "Couldn't read usage. It shows once Zeron can reach Cloud.",
-        "out": "Out of credits. Add some in Billing.",
-        "left": "{credits} left",
-        "range_name": "Usage range"
-      },
-      "github": {
-        "terms": "connect disconnect account clone push another reconnect organization login",
-        "description": "Cloud chats clone your repositories and push their branches through GitHub.",
-        "connected": "Connected",
-        "needs_reconnect": "Needs reconnecting",
-        "needs_reconnect_description": "Chats using it can't push until you do.",
-        "reconnect": "Reconnect",
-        "disconnect": "Disconnect",
-        "another": "Another GitHub account",
-        "another_description": "A work and a personal login, say. Each brings the repositories it reaches.",
-        "another_action": "Connect another",
-        "another_hint": "GitHub connects whichever account your browser is signed in to. To connect a different one, switch accounts on github.com first.",
-        "already_title": "{login} is already connected",
-        "already_body": "GitHub connected the account your browser is signed in to. Switch accounts on github.com, then connect again.",
-        "install": "Another account or organization",
-        "install_description": "Install the Zeron app there, or change which repositories it covers. GitHub offers what your browser's account can install on.",
-        "forget_title": "Disconnect {login}?",
-        "forget_body": "Chats using this account stop with a message until you connect it again. Others keep their accounts. New chats use the accounts that are left."
-      },
-      "repos": {
-        "title": "Repositories",
-        "terms": "repos choose github app install private",
-        "description": "Projects on these repositories can run on Cloud. Choose which on GitHub.",
-        "refresh": "Check repositories again",
-        "checking": "Checking repositories…",
-        "none": "None yet",
-        "none_description": "Choose the repositories Cloud chats can open.",
-        "choose": "Choose on GitHub",
-        "private": "Private",
-        "more": "and {n} more"
-      },
-      "unreachable": {
-        "title": "Couldn't check Cloud",
-        "outdated": "This version of Zeron can't manage Cloud yet. Update it in About.",
-        "failed": "Zeron couldn't reach Cloud. Try again in a moment."
-      },
-      "attention": {
-        "title": "Cloud needs attention",
-        "failed": "Something went wrong with Cloud."
-      },
-      "machine": {
-        "title": "Default machine",
-        "terms": "machine size vcpu memory disk credits rate xlarge large small standard",
-        "description": "The size new Cloud chats start on. Bigger machines use credits faster.",
-        "failed": "Couldn't change the default machine. Try again in a moment."
-      },
-      "reach": {
-        "title": "New chats reach",
-        "terms": "reach access devices isolated isolate remote commands security",
-        "description": "Whether new Cloud chats work with your other devices — their chats, and commands on them — or stay on their own machine. You can change it for each chat from its composer.",
-        "failed": "Couldn't change what new Cloud chats reach. Try again in a moment."
-      }
-    },
-    "billing": {
-      "title": "Billing",
-      "terms": "billing payment stripe credits plan subscription purchase invoice",
-      "description": "Credits run your Cloud chats.",
-      "hours": "about {n} small-machine hours",
-      "try_later": "Try again in a moment.",
-      "changed": {
-        "plan": "You're on {plan}: {credits} a month",
-        "ended": "Your plan has ended",
-        "wont_renew": "Your plan won't renew",
-        "will_renew": "Your plan will renew",
-        "added": "Added {credits}"
-      },
-      "plan_line": {
-        "past_due": "Your last payment didn't go through. Update your card to keep your plan.",
-        "ends": "Ends {date}. You keep its credits until then.",
-        "renews": "Renews {date}."
-      },
-      "stripe_failed": "Stripe's page didn't open",
-      "credits": {
-        "title": "Credits",
-        "terms": "balance left remaining monthly extra hours",
-        "description": "What Cloud chats can spend. A credit is a minute of a small machine.",
-        "none": "Choose a plan or buy credits to run Cloud chats.",
-        "unit": "{n, plural, one {credit} other {credits}}",
-        "split": "{plan} plan credits, {extra} extra",
-        "plan_label": "Plan credits",
-        "no_plan": "No plan yet. Choose one below.",
-        "of_resets": "Of {total} · resets {date}",
-        "of": "Of {total}",
-        "extra_label": "Extra credits",
-        "extra_description": "Never expire. Used once plan credits run out."
-      },
-      "plan": {
-        "title": "Plan",
-        "terms": "subscription subscribe base pro max monthly price manage cancel renew",
-        "description": "A plan's credits come each month and run out at its end.",
-        "current_plan": "Current plan",
-        "switch": "Switch",
-        "choose": "Choose {plan}",
-        "card_name": "{plan} plan",
-        "current": "Current",
-        "per_month": "/ month",
-        "a_month": "{credits} a month",
-        "current_row": "{plan} · {price} a month",
-        "manage": "Manage subscription"
-      },
-      "extra": {
-        "title": "Extra credits",
-        "terms": "buy purchase packs top up never expire",
-        "description": "Bought once, never expire, and used once a plan's credits run out.",
-        "packs": "{n, plural, one {# pack} other {# packs}} · {hours}",
-        "packs_name": "Packs",
-        "buy": "Buy for {price}"
-      },
-      "load_failed": "Couldn't load billing",
-      "unavailable": {
-        "title": "Plans and credits can't be bought here yet",
-        "body": "Your credits still show here."
-      },
-      "pending": {
-        "title": "Finish in your browser",
-        "body": "This page updates when it's done."
-      }
-    },
     "profile": {
       "title": "Account",
-      "terms": "account profile you me card member sign in",
-      "description_org": "How you appear to everyone in {org}.",
-      "description_team": "How you appear to your team.",
+      "description": "Your account, and how you show up in Zeron.",
+      "terms": "account profile you me sign in",
       "photo": {
         "label": "Photo",
         "terms": "avatar picture image",
@@ -2181,8 +1910,8 @@
       "name": {
         "label": "Name",
         "terms": "display name first last rename",
-        "description": "What your teammates call you. It's on your card.",
-        "empty": "Your teammates need something to call you.",
+        "description": "What you're called in Zeron.",
+        "empty": "You need something to be called.",
         "too_long": "That's longer than a name needs to be."
       },
       "job_title": {
@@ -2194,22 +1923,15 @@
       },
       "username": {
         "label": "Username",
-        "terms": "handle card address claim",
-        "not_chosen": "Not chosen yet. Your card needs one."
+        "terms": "handle address claim",
+        "not_chosen": "Not chosen yet."
       },
       "email": {
         "label": "Signed in as",
-        "terms": "email address mail account organization sync",
+        "terms": "email address mail account sync",
         "not_signed_in": "Not signed in",
         "local": "Sessions stay on this computer.",
-        "org": "In {org}. Your sessions sync across your devices.",
         "sync": "Your sessions sync across your devices."
-      },
-      "card": {
-        "label": "Member card",
-        "terms": "share copy link x twitter",
-        "share_text": "Just claimed my Zeron card",
-        "none": "No card yet"
       },
       "devices": {
         "label": "Signed in on",
@@ -2228,32 +1950,21 @@
         "label": "Delete account",
         "terms": "remove close account erase forever",
         "busy": "Deleting your account…",
-        "description": "Your account, its card and your place in your organization, for good.",
+        "description": "Your account, and everything in it, for good.",
         "failed": "Couldn't delete your account",
         "confirm_title": "Delete your account?",
-        "confirm_body_org": "You'll leave {org} and be signed out everywhere. Your card's address is retired. This can't be undone. You'll sign in again to confirm it's you.",
-        "confirm_body": "You'll be signed out everywhere. Your card's address is retired. This can't be undone. You'll sign in again to confirm it's you.",
+        "confirm_body": "You'll be signed out everywhere. This can't be undone. You'll sign in again to confirm it's you.",
         "step_up": {
           "title": "To delete your account, sign in again",
           "body": "Finish signing in in your browser. Your account is deleted as soon as you have."
         }
-      },
-      "claim": {
-        "open": "Claim a username",
-        "title": "Claim a username",
-        "body": "Your card's address. It's chosen once, and yours for good.",
-        "confirm": "Claim",
-        "placeholder": "yourname",
-        "invalid": "3 to 20 letters, digits, _ or -."
       },
       "save": "Save changes",
       "signed_out": {
         "description": "Sign in to show up as yourself across Zeron.",
         "yours": "Yours when you sign in",
         "name": "Your name and photo",
-        "name_description": "How your team sees you, beside every chat you share.",
-        "card": "Your member card",
-        "card_description": "Numbered by when you joined, with an address of your own.",
+        "name_description": "How you're shown beside each chat.",
         "sessions": "Your sessions, everywhere",
         "sessions_description": "Pick up any chat on your phone or another computer.",
         "sign_in": "Sign in"
@@ -2428,7 +2139,7 @@
     "mcp": {
       "title": "MCP",
       "terms": "mcp servers model context protocol tools connectors integrations oauth vault linear notion sentry stripe vercel",
-      "description_synced": "Tools your agents can use in every chat, with any provider. Sign-ins sync to your devices and Cloud with Zeron Vault.",
+      "description_synced": "Tools your agents can use in every chat, with any provider. Sign-ins sync across your devices with Zeron Vault.",
       "description_local": "Tools your agents can use in every chat, with any provider. Kept on this device; sign in to Zeron to sync them to your other devices.",
       "servers": {
         "title": "Your servers",
@@ -2525,7 +2236,7 @@
         "env_kept": "Saved: {keys}. Variables you enter replace them.",
         "local_note": "Local commands run on this computer only and aren't synced.",
         "sync": "Sync to your devices",
-        "sync_description": "Keep this server and its sign-in in Zeron Vault, for your other devices and Cloud.",
+        "sync_description": "Keep this server and its sign-in in Zeron Vault, for your other devices.",
         "save": "Save",
         "add": "Add server",
         "error_name": "Give the server a name.",
@@ -2900,24 +2611,7 @@
       "search_devices": "Search devices…",
       "no_devices": "No devices found",
       "no_devices_hint": "Try another device name.",
-      "cloud": "Cloud",
-      "cloud_hint": "Your GitHub repositories",
-      "cloud_title": "Cloud",
-      "search_repos": "Search repositories…",
-      "loading_repos": "Loading your repositories…",
-      "no_repos": "No repositories found",
-      "no_repos_hint": "Cloud lists the repositories the Zeron GitHub App can reach. Add more in Settings → Cloud.",
-      "no_repos_yet": "No repositories yet",
-      "choose_repos": "Choose repositories in Settings → Cloud",
-      "github_not_connected": "GitHub isn't connected",
-      "connect_github": "Connect GitHub in Settings → Cloud",
-      "repos_failed": "Couldn't load your repositories",
-      "repos_failed_hint": "Go back and pick Cloud to try again.",
-      "repos_offline": "Zeron can't be reached right now",
-      "private": "Private",
-      "on_device": "On {device}",
-      "from_github": "From GitHub",
-      "add_cloud_project": "Add project"
+      "on_device": "On {device}"
     },
     "updates": {
       "available": "Update available",
@@ -2997,8 +2691,7 @@
       "title": "Welcome\nto Zeron",
       "lines": {
         "phone": "Pick up any chat on your phone.",
-        "machines": "Run agents on any of your machines.",
-        "cloud": "Hand a chat to Zeron Cloud and walk away."
+        "machines": "Run agents on any of your machines."
       },
       "waiting": "Finish signing in in your browser.",
       "failed": "Couldn't sign in. Nothing was changed.",
@@ -3013,13 +2706,6 @@
     },
     "done": {
       "owner": "Owner",
-      "member": "Member",
-      "who": {
-        "two": "{a} and {b}",
-        "more": "{a}, {b} and {n} more"
-      },
-      "invites_sent": "{n, plural, one {# invite sent} other {# invites sent}}",
-      "invites_join": "{n, plural, one {{who} joins as a member once they accept.} other {{who} join as members once they accept.}}",
       "synced": {
         "label": "Chats stay in step",
         "description": "Your chats and agents sync across all your devices."
@@ -3028,43 +2714,9 @@
         "label": "Chats stay on this computer",
         "description": "Sign in any time to sync them to your other devices."
       },
-      "open_org": "Open {org}",
       "open_zeron": "Open Zeron",
-      "title_org": "{org} is ready",
       "title": "You're all set",
-      "body": "Here's what was set up.",
-      "body_owner": "You're its owner. Here's what was set up.",
-      "body_member": "You're a member. Here's what was set up."
-    },
-    "github": {
-      "title": "Connect GitHub",
-      "body": "Cloud agents work in your repositories on machines of their own. Connect GitHub so they can clone and push."
-    },
-    "org": {
-      "creating": "Creating",
-      "title": "Name your organization",
-      "failed": "Couldn't create {name}. Nothing was saved.",
-      "body": "It's what your teammates see when they join.",
-      "field": "Organization name",
-      "placeholder": "Your company or team"
-    },
-    "invite": {
-      "one_address": "One address",
-      "failed_one": "{why, select, invalid {{who} isn't an address Zeron can send to.} exists {{who} is already in or invited.} other {{who} couldn't be sent.}}",
-      "failed_many": "{why, select, invalid {{who} isn't an address Zeron can send to, and {n} more weren't sent.} exists {{who} is already in or invited, and {n} more weren't sent.} other {{who} couldn't be sent, and {n} more weren't sent.}}",
-      "nothing_sent": "Nothing was sent. {says}",
-      "bad_addresses": "{n, plural, one {One address doesn't look right.} other {# addresses don't look right.}}",
-      "too_many": "Up to {max} at a time.",
-      "invited_teammate": "Invited teammate",
-      "invited": "Invited",
-      "sending": "Sending",
-      "send_invites": "Send invites",
-      "send_n": "{n, plural, one {Send # invite} other {Send # invites}}",
-      "title": "Invite your teammates",
-      "sent": "{n, plural, one {# invite sent. They'll get an email from Zeron.} other {# invites sent. They'll get an email from Zeron.}}",
-      "body": "Chats and agents you share stay in step for everyone.",
-      "field": "Email addresses",
-      "hint": "Enter or a comma adds another. They join as members."
+      "body": "Here's what was set up."
     },
     "username": {
       "checking_label": "Checking the username",
@@ -3080,14 +2732,10 @@
       "saving": "Saving",
       "title": "Claim your username",
       "failed": "Couldn't save @{name}. {says} Nothing was changed.",
-      "body": "It's your card's address, and it's yours for good.",
+      "body": "It's your address, and it's yours for good.",
       "field": "Username",
-      "placeholder": "username"
-    },
-    "card": {
-      "draft": "Just claimed my Zeron card",
-      "failed_title": "Your card didn't load",
-      "failed_body": "{says} Try again in a moment."
+      "placeholder": "username",
+      "not_chosen": "Not chosen yet."
     },
     "providers": {
       "title_install": "Install an agent",
@@ -3210,14 +2858,12 @@
         "offline": "Device offline",
         "offline_hint": "Its branches show once it's back.",
         "error": "Couldn't read the branches",
-        "error_cloud_hint": "GitHub didn't answer. The repository's default branch is used.",
         "error_hint": "Git didn't answer for this project.",
         "none": "No branches",
         "none_hint": "This project's folder has none yet."
       },
       "blocked": {
-        "project_gone": "That project is no longer there. Pick another, or none.",
-        "cloud_needs_project": "Cloud chats work in a project. Pick one Cloud can open."
+        "project_gone": "That project is no longer there. Pick another, or none."
       }
     },
     "composer": {
@@ -3228,7 +2874,6 @@
       "edit_not_saved": "Your edit wasn't saved",
       "didnt_send": "Your message didn't send",
       "didnt_remove": "Couldn't remove that message",
-      "starting_cloud": "Starting a Cloud machine…",
       "starting": "Starting the chat…",
       "didnt_start": "The chat didn't start",
       "attach_files": "Attach files",
@@ -3262,96 +2907,9 @@
       "transcribing": "Transcribing…",
       "starting": "Starting…"
     },
-    "cloud_machine": {
-      "specs": "{vcpu} vCPU · {memory} GB memory · {disk} GB disk",
-      "stage_clone": "cloning the repository",
-      "stage_branch": "checking out the branch",
-      "stage_start": "starting up",
-      "asleep": "Cloud machine asleep — it wakes when you send",
-      "wake": "Wake",
-      "waking_stage": "Waking its Cloud machine — {stage}…",
-      "provisioning": "Starting a Cloud machine…",
-      "waking": "Waking its Cloud machine…",
-      "updating": "Updating its Cloud machine…",
-      "slow": "Waking its Cloud machine is taking longer than usual…",
-      "restored_title": "This chat was restored from its server copy",
-      "restored_summary": "Its machine rebuilt its copy of the chat",
-      "restored_body": "This chat's machine found its own copy of the conversation damaged and rebuilt it from the server copy.",
-      "stopping": "Its Cloud machine is going to sleep…",
-      "deleting": "Deleting its Cloud machine…",
-      "too_small": "That size can't hold this chat's files. Pick a bigger one.",
-      "offline": "You're offline. Try again once you're back.",
-      "outdated": "This version of Zeron can't wake Cloud machines. Update it in About.",
-      "wake_failed_title": "Machine didn't wake",
-      "wake_failed_body": "The machine didn't wake. Try again in a moment.",
-      "expired_title": "Machine's files are gone",
-      "expired_summary": "The conversation is kept",
-      "expired_body_on": "This chat's machine slept too long and its files were deleted. The conversation is kept. A fresh machine starts over from {repo}, on the same branch; what was pushed comes back with it.",
-      "expired_body": "This chat's machine slept too long and its files were deleted. The conversation is kept. A fresh machine starts over from its repository, on the same branch; what was pushed comes back with it.",
-      "fresh": "Start a fresh machine",
-      "blocked_title": "Machine can't wake",
-      "blocked_summary": "It needs {needed} GB of disk",
-      "blocked_body": "This chat's machine can't wake: it needs {needed} GB of disk. Pick a size that holds it, and it wakes there.",
-      "failed_title": "Machine failed",
-      "failed_unknown": "Something went wrong on its machine.",
-      "retry": "Try again",
-      "disk_title": "Disk {percent}% full",
-      "disk_summary": "{used} of {capacity} GB on this chat's machine",
-      "disk_body": "This chat's machine has used {used} of its {capacity} GB. A bigger size gives it room before it runs out.",
-      "disk_body_critical": "This chat's machine has used {used} of its {capacity} GB and can fail once it's full. A bigger size gives it room.",
-      "expiring_title": "Machine asleep",
-      "expiring_summary": "Its files are deleted in {days, plural, one {# day} other {# days}}",
-      "expiring_body": "This chat's machine has been asleep a while. Its files are deleted in {days, plural, one {# day} other {# days}} unless it wakes; the conversation is kept either way.",
-      "wake_now": "Wake it now",
-      "holds": "holds {gb} GB",
-      "current": "Current",
-      "after_turn": "after this turn",
-      "rate": "{rate} credits",
-      "none_fit": "No machine holds the {needs} GB this chat needs. You can carry on in a new chat from what's pushed; this chat and its files stay as they are.",
-      "none_bigger": "This is the biggest machine there is. Removing files is the way to free up room.",
-      "restart_note": "Picking a size restarts the machine on it, with its files.",
-      "blocked_body_none": "This chat's machine can't wake: it needs {needs} GB of disk.",
-      "new_chat": "Start a new chat",
-      "wake_here": "Wake here",
-      "move_here": "Move here",
-      "cell_vcpu": "{n} vCPU",
-      "cell_memory": "{n} GB memory",
-      "cell_disk": "{n} GB disk",
-      "held_size_short": "Waits for a size",
-      "held_fresh_short": "Waits for a fresh machine",
-      "held_size": "{n, plural, one {Your message will send once you pick a size} other {Your # messages will send once you pick a size}}",
-      "held_fresh": "{n, plural, one {Your message will send once a fresh machine starts} other {Your # messages will send once a fresh machine starts}}",
-      "ago_minutes": "{n, plural, one {# minute ago} other {# minutes ago}}",
-      "ago_hours": "{n, plural, one {# hour ago} other {# hours ago}}",
-      "ago_days": "{n, plural, one {# day ago} other {# days ago}}",
-      "queued_old_title": "{n, plural, one {A queued message sends when it wakes} other {# queued messages send when it wakes}}",
-      "queued_old_summary": "Queued {ago}",
-      "queued_old_body": "Queued {ago}, they send as soon as this chat's machine wakes. Remove any you no longer want from the queue first.",
-      "send_failed_title": "A message didn't send",
-      "store_full": "Too many files are waiting for Cloud machines to collect them. Try again once one has.",
-      "held_sending": "Sending…",
-      "outbox_uploading": "Uploading…",
-      "outbox_failed": "Didn't send"
-    },
     "turn_state": {
       "interrupted": "Interrupted",
-      "waking": "Waking its Cloud machine…",
-      "updating": "Updating its Cloud machine…",
-      "expired": "Interrupted — its Cloud machine's files are gone",
-      "blocked": "Interrupted — its Cloud machine can't wake",
-      "failed": "Interrupted — its Cloud machine failed",
-      "asleep": "Interrupted — its Cloud machine went to sleep",
-      "resuming": "Resuming — waking its Cloud machine…",
-      "resuming_updating": "Resuming — updating its Cloud machine…",
-      "slow": "Waking its Cloud machine is taking longer than usual…",
-      "resuming_slow": "Resuming — its Cloud machine is taking longer than usual to wake…",
       "the_host": "its computer",
-      "starting": "Starting a Cloud machine…",
-      "waking_stage": "Waking its Cloud machine — {stage}…",
-      "stage_clone": "cloning the repository",
-      "stage_branch": "checking out the branch",
-      "setup_summary": "Set up the Cloud machine",
-      "woke_summary": "Woke the Cloud machine",
       "unreachable": "Interrupted — can't reach {host}"
     },
     "delegates": {
@@ -3650,7 +3208,6 @@
         "already_claimed": "You already have a username.",
         "not_ready": "Your account is still being set up. Try again in a moment.",
         "rate_limited": "Too many tries. Wait a minute, then try again.",
-        "refused": "That organization isn't open to you.",
         "failed": "Something went wrong."
       }
     },
@@ -3663,9 +3220,6 @@
         "expired": "You were signed out. Sign in again to carry on.",
         "failed": "Sign-in didn't finish. Try again."
       }
-    },
-    "cloud": {
-      "reach_not_changed": "Couldn't change what this Cloud chat reaches."
     }
   },
   "plugins": {

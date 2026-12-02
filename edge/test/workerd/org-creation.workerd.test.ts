@@ -98,12 +98,6 @@ describe("POST /auth/orgs: one created org per user", () => {
     expect(await adminOrgs(userId)).toEqual([created.body.organizationId]);
   });
 
-  it("still forbids a runner token", async () => {
-    const userId = newUserId();
-    expect((await createOrg(`runner:${userId}@org1:cloud-1`)).status).toBe(403);
-    expect(await adminOrgs(userId)).toEqual([]);
-  });
-
   it("holds a claim in flight, and takes over one a crashed create left behind", async () => {
     const userId = newUserId();
     const claim = await directory().claimOrgCreation(userId);

@@ -7,18 +7,14 @@ import {
   RUNNER_EPOCH_HEADER,
   type Env
 } from "./env";
-import type { RunnerDrop } from "./runner-revocation";
 
 /** Canonical chat identity comes from the authenticated route, never a
- * sender-supplied query. Also used by the workerd routing fixture. `runner`:
- * a Cloud runner its session's reach admitted, at that epoch
- * (runner-revocation.ts). */
+ * sender-supplied query. Also used by the workerd routing fixture. */
 export function chatRoute(
   request: Request,
   env: Pick<Env, "CHAT_ROOMS">,
   userId: string,
-  orgId?: string,
-  runner?: RunnerDrop
+  orgId?: string
 ): Promise<Response> | Response | undefined {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter(Boolean);
@@ -47,14 +43,12 @@ export function chatRoute(
   url.pathname = `/${route}`;
   const headers = new Headers(request.headers);
   headers.delete(ROOM_KIND_HEADER);
-  // Worker-controlled runner identity: never passed through from a caller.
+  // Runner identity is gone with the Cloud device. The headers are still
+  // stripped: they are Worker-controlled trust headers, and a caller must
+  // never be able to set one, even one nobody reads.
   headers.delete(RUNNER_DEVICE_HEADER);
   headers.delete(RUNNER_ACCOUNT_HEADER);
   headers.delete(RUNNER_EPOCH_HEADER);
-  if (runner) {
-    headers.set(RUNNER_DEVICE_HEADER, runner.device);
-    headers.set(RUNNER_EPOCH_HEADER, String(runner.epoch));
-  }
   headers.set(AUTH_USER_HEADER, userId);
   headers.delete(AUTH_ORG_HEADER);
   if (orgId) headers.set(AUTH_ORG_HEADER, orgId);

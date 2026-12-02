@@ -20,7 +20,7 @@
 -- behind the glyphs go, leaving the content exactly as drawn.
 
 -- The font and the cells' own random numbers, shared with every shader that
--- draws characters (the member card's sky too).
+-- draws characters (the intro's sky too).
 local GLYPHS = [[
 fn glyph(i:u32)->vec2<u32> {
  switch i {

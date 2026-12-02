@@ -63,8 +63,8 @@ const inAWeek = () => new Date(Date.now() + 7 * 86_400_000).toISOString();
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
 describe("the settings routes' bearer", () => {
-  it("answers 401 without one and 403 for a runner token", async () => {
-    const { orgId, admin, member: m } = await org();
+  it("answers 401 without one", async () => {
+    const { orgId, member: m } = await org();
     const routes: [string, string, unknown?][] = [
       ["GET", "/auth/me"],
       ["PATCH", "/auth/me", { name: "Ada" }],
@@ -80,10 +80,6 @@ describe("the settings routes' bearer", () => {
       expect(await call(method, path, undefined, body), `${method} ${path}`).toEqual({
         status: 401,
         body: { error: "invalid or missing bearer token" }
-      });
-      expect(await call(method, path, `runner:${admin.userId}@${orgId}:cloud-1`, body), `${method} ${path}`).toEqual({
-        status: 403,
-        body: { error: "forbidden" }
       });
     }
     expect((await workos()).memberships.filter((x) => x.organization_id === orgId).map((x) => x.role)).toEqual([
@@ -109,7 +105,7 @@ describe("/auth/me", () => {
     const seeded = (await workos()).users.find((u) => u.id === userId)!;
     await directory().upsert({ ...seeded, email, profile_picture_url: null, created_at: seeded.updated_at } as never);
     const username = `n${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    expect((await directory().claimUsername(userId, username, 1)).error).toBeUndefined();
+    expect((await directory().claimUsername(userId, username)).error).toBeUndefined();
 
     expect(await call("PATCH", "/auth/me", userId, { name: "  Ada \t Lovelace  King  " })).toEqual({
       status: 200,
@@ -118,7 +114,6 @@ describe("/auth/me", () => {
     const stored = (await workos()).users.find((u) => u.id === userId)!;
     expect([stored.first_name, stored.last_name]).toEqual(["Ada", "Lovelace  King"]);
     expect((await directory().profiles([userId]))[userId]).toMatchObject({ firstName: "Ada", lastName: "Lovelace  King" });
-    expect((await directory().card(username))?.firstName).toBe("Ada");
 
     expect((await call("PATCH", "/auth/me", userId, { name: "Cher" })).body).toMatchObject({
       firstName: "Cher",
@@ -170,7 +165,7 @@ describe("GET /auth/orgs/{id}/members", () => {
       created_at: seeded.updated_at
     } as never);
     const username = `g${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    await directory().claimUsername(admin.userId, username, 1);
+    await directory().claimUsername(admin.userId, username);
     await call("PATCH", "/auth/me", m.userId, { name: "Ada Lovelace" });
 
     const res = await call("GET", `/auth/orgs/${orgId}/members`, m.userId);

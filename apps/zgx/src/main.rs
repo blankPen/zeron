@@ -21,7 +21,7 @@
 //!
 //! Run: cargo run --release -- [intro | onboarding | main | gallery] [--inspect]
 //! `ZERON_ZGX_STEP=<step>` starts onboarding at a step (signin, appearance,
-//! username, card, org, invite, github, providers, done).
+//! username, providers, done).
 //! `ZERON_ZGX_REPLAY=1` shows every page, as if none were finished.
 //! `--inspect` (or `ZGX_INSPECT_SOCKET=1`) serves devtools to `zgx inspect`.
 
@@ -36,7 +36,6 @@ mod appshots;
 mod auth;
 mod carried_settings;
 mod chat;
-mod cloud;
 mod dev;
 mod dictation;
 mod completion;
@@ -48,7 +47,6 @@ mod errors;
 mod favicons;
 mod files;
 mod fonts;
-mod github;
 mod haptics;
 mod heap;
 mod images;
@@ -447,8 +445,8 @@ fn intro(cx: &mut WindowContext, inspect: bool) {
     let host = script_host(cx, "intro.luau");
     host.shared("onboarding.width", ONBOARDING_SIZE.0);
     host.shared("onboarding.height", ONBOARDING_SIZE.1);
-    // Setup's window's corner radius, which the card ends on: the window
-    // reports it once it exists.
+    // Setup's window's corner radius, which the setup window ends on: the
+    // window reports it once it exists.
     let radius = host.shared("onboarding.radius", 0.);
     // The intro's copy of setup's screen is never the window: it holds the
     // frame the window holds until `done`.
@@ -459,8 +457,8 @@ fn intro(cx: &mut WindowContext, inspect: bool) {
     let setup: Rc<RefCell<Option<WindowHandle>>> = Rc::default();
     // Setup's `onboarding.arrived`, set once the window is its own.
     let arrival: Rc<RefCell<Option<Shared>>> = Rc::default();
-    // Setup's `onboarding.epoch`: when the way in was taken, which its card
-    // wall reckons its drift from, as the intro's copy of it does.
+    // Setup's `onboarding.epoch`: when the way in was taken, which the
+    // intro's copy of the window follows from.
     let epoch: Rc<RefCell<Option<Shared>>> = Rc::default();
     // What the hand-off does with the two windows (src/intro_handoff.rs).
     let setup_active: Rc<RefCell<Option<Signal<bool>>>> = Rc::default();
@@ -526,7 +524,7 @@ fn intro(cx: &mut WindowContext, inspect: bool) {
         *opened.borrow_mut() = Some(handle);
     });
     // The way in taken (at `ui.now()`'s time, the argument): setup's window
-    // shows, under the scene's picture, its card wall reckoned from then.
+    // shows, under the scene's picture, its drift reckoned from then.
     let shown = handoff.clone();
     host.action("reveal", move |at| {
         if let (Some(epoch), Some(at)) = (&*epoch.borrow(), at.as_f64()) {
@@ -534,7 +532,7 @@ fn intro(cx: &mut WindowContext, inspect: bool) {
         }
         shown.reveal();
     });
-    // The card has faded over setup's window: it takes over.
+    // The intro has faded over setup's window: it takes over.
     host.action("done", move |_| {
         if let Some(arrived) = &*arrival.borrow() {
             arrived.set(Value::Bool(true));
@@ -623,7 +621,7 @@ fn finished_setup_before() -> bool {
 enum Opening {
     /// The intro, then setup from its start.
     Intro,
-    /// The intro, then their username and card only (`welcome_due`).
+    /// The intro, then their username only (`welcome_due`).
     Welcome,
     /// Setup at once, where sign-in leads (src/auth.rs).
     Setup,
@@ -633,7 +631,7 @@ enum Opening {
 
 /// Where a launch opens: signed in on an earlier run, no intro, setup at once
 /// (the first launch of this interface by someone who finished setup before
-/// is the exception: the intro, then their username and card, once), or the
+/// is the exception: the intro, then their username, once), or the
 /// main window once setup was finished on this computer. Setup finished
 /// without an account opens the main window too: it works without one
 /// (screens/shell), and only the session was asked here before, so whoever
@@ -723,7 +721,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
     if let Ok(step) = std::env::var("ZERON_ZGX_STEP") {
         host.shared("onboarding.start", step.as_str());
     }
-    // Their username and card only (`welcome_due`).
+    // Their username only (`welcome_due`).
     if WELCOME.load(std::sync::atomic::Ordering::Relaxed) {
         host.shared("onboarding.welcome", true);
     }
@@ -845,17 +843,13 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
     mermaid::install(&host);
     // A slider's detents tapped under the trackpad (src/haptics.rs).
     haptics::install(&host);
-    // The engine's account (src/auth.rs), this Mac's agents (src/agents.rs)
-    // and GitHub for Cloud (src/github.rs): every window but the intro's.
+    // The engine's account (src/auth.rs) and this Mac's agents
+    // (src/agents.rs): every window but the intro's.
     if entry != "intro.luau" {
         auth::install(cx, &host);
         agents::install(&host);
         mcp::install(&host);
         acp_registry::install(cx, &host);
-        github::install(cx, &host);
-        // Cloud and Billing (src/cloud.rs): Settings' pages, the new chat's
-        // Cloud choice.
-        cloud::install(cx, &host);
         // The sessions behind the main window (src/sessions.rs).
         sessions::install(cx, &host);
         // What there is to update, on every device (src/updates.rs).
@@ -881,7 +875,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
         dictation::install(cx, &host);
         // Agent visuals in a transcript (src/visuals.rs).
         visuals::install(cx, &host);
-        // Settings' account, organization and engine calls (src/settings.rs).
+        // Settings' account and engine calls (src/settings.rs).
         settings::install(cx, &host);
         // The installed fonts, for Settings → Appearance's font pickers
         // (src/fonts.rs).

@@ -13,7 +13,7 @@ use serde_json::{Value as Json, json};
 
 /// What the engine's watch of a session's checkout takes: its folder and
 /// branch, on the device it's on. `None` for a session without a folder (a
-/// new chat not yet started, a Cloud session the engine can't see).
+/// new chat not yet started, a session the engine can't see).
 pub fn watch_params(session: &Json) -> Option<Json> {
     let cwd = session["cwd"].as_str().filter(|c| !c.is_empty())?;
     let mut params = json!({ "cwd": cwd });
@@ -486,7 +486,7 @@ mod tests {
     fn a_chat_that_isn_t_here_or_whose_device_is_offline_is_set_aside() {
         // (The words the app log showed, Nov 9.)
         assert_eq!(away("bad params: cwd is not a known checkout on this device"), Some(Away::NotHere));
-        assert_eq!(away("transport: peer cloud-3f2a: device is offline (no recent presence)"), Some(Away::Offline));
+        assert_eq!(away("transport: peer far-3f2a: device is offline (no recent presence)"), Some(Away::Offline));
         for transient in ["closed", "no engine", "transport: peer mac: connect timed out", "transport: peer mac: unreachable (backing off after 3 failed dials; retrying in ~8s)"] {
             assert_eq!(away(transient), None, "{transient}");
         }

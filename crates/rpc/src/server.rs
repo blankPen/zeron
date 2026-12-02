@@ -195,8 +195,7 @@ async fn respond(
 /// per-start secret the engine published at `{data_dir}/ipc-token`
 /// ([`crate::ipc_auth`]). Loopback alone is not an identity: any local
 /// process (another OS user, a sandboxed app, a container sharing the host
-/// network) can open this port, and the engine behind it can start agents and
-/// broker vault grants.
+/// network) can open this port, and the engine behind it can start agents.
 pub async fn serve_ws_listener(listener: TcpListener, service: Arc<dyn RpcService>, token: String) {
     // One full token; an agent token no one holds.
     let tokens = match crate::ipc_auth::generate_token() {

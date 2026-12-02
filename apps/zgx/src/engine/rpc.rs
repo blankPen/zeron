@@ -653,9 +653,9 @@ impl Rpc {
 /// `Rpc::watch_set_up`'s `wait`, called once setup is finished.
 pub type Again = Box<dyn FnOnce()>;
 
-/// A watch the engine may answer `setup_incomplete` (signed in, no
-/// organization chosen yet: its deferred.rs), watched again, on the same
-/// connection, once setup is finished (`Rpc::watch_set_up`). Cancels it
+/// A watch the engine may answer `setup_incomplete` (signed in, setup not
+/// finished yet: its deferred.rs), watched again, on the same connection,
+/// once setup is finished (`Rpc::watch_set_up`). Cancels it
 /// when dropped, and is never watched again after.
 pub struct SetUpWatch(Rc<RefCell<Option<Watch>>>);
 
@@ -830,9 +830,9 @@ mod tests {
         assert_eq!(*ended.borrow(), vec!["no checkout".to_string(), "closed".to_string()]);
     }
 
-    /// The engine answers plugin watches `setup_incomplete` until an
-    /// organization is chosen: the watch is asked again once it is (`wait`'s
-    /// `again`), and what the new one sends (the plugins) is heard, with no
+    /// The engine answers plugin watches `setup_incomplete` until setup is
+    /// finished: the watch is asked again once it is (`wait`'s `again`), and
+    /// what the new one sends (the plugins) is heard, with no
     /// relaunch. Another end isn't retried; one dropped is never asked again.
     #[test]
     fn a_watch_answered_setup_incomplete_is_watched_again_once_set_up() {
@@ -845,7 +845,7 @@ mod tests {
         rpc.route(json!({ "id": first, "err": "capability error: setup_incomplete" }));
         assert!(heard.borrow().is_empty());
         assert_eq!(waiting.borrow().len(), 1, "waits for setup");
-        // An organization chosen: watched again, and the plugins arrive.
+        // Set up: watched again, and the plugins arrive.
         let again = waiting.borrow_mut().pop().unwrap();
         again();
         let second = watch.0.borrow().as_ref().unwrap().id;

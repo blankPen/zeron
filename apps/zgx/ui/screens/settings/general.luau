@@ -38,7 +38,7 @@ search.index(M.ID, ui.t("settings.general.title"), ui.t("settings.general.terms"
 })
 
 -- The engine's settings for this Mac, as last heard: nil until asked.
-type Credit = { enabled: boolean, cloud: boolean? }
+type Credit = { enabled: boolean }
 type Worktrees = {
 	settings: { useCustomDirectory: boolean?, customDirectory: string? },
 	defaultDirectory: string?,
@@ -418,19 +418,16 @@ function M.view(): Node
 						if not c then
 							return ui.t("common.loading"):get()
 						end
-						return if c.cloud
-							then ui.t("settings.general.commit_credit.cloud"):get()
-							else ui.t("settings.general.commit_credit.on"):get()
+						return ui.t("settings.general.commit_credit.on"):get()
 					end,
 					control = engine_switch(ui.t("settings.general.commit_credit.label"), function()
 						local c = credit:get()
 						return if c then c.enabled else nil
 					end, function(on: boolean)
 						local c = credit:peek()
-						change("credit", credit, { enabled = on, cloud = if c then c.cloud else false }, "SetCommitCredit", { enabled = on })
+						change("credit", credit, { enabled = on }, "SetCommitCredit", { enabled = on })
 					end, function()
-						local c = credit:get()
-						return c == nil or c.cloud == true
+						return credit:get() == nil
 					end),
 				}),
 			},

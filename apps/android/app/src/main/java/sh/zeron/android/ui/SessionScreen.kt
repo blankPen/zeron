@@ -52,8 +52,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
@@ -114,7 +112,6 @@ fun SessionScreen(
     sendOnOpen: String? = null,
     /** An agent's logins (an error card's "Log in": `signIn` starts one at once). */
     onOpenAccounts: (AccountsTarget, signIn: Boolean) -> Unit = { _, _ -> },
-    onOpenBilling: () -> Unit = {},
     /** Companions open beside the session (the large-screen inspector) instead of over it. */
     onShowCompanions: ((CompanionSection?) -> Unit)? = null,
 ) {
@@ -221,10 +218,6 @@ fun SessionScreen(
     val parentId = row?.parentChatId
     // `companion model-picker` (screenshots): the model picker opens once the session is up.
     val openPicker = remember(chatId) { openCompanion == "model-picker" }
-    val isCloud = row?.isCloud == true
-    val cloudOutOfCredits = isCloud && model.cloud.outOfCredits
-    var nudges by remember { mutableIntStateOf(0) }
-    LaunchedEffect(isCloud) { if (isCloud && model.cloud.info == null) model.cloud.refresh() }
     val companions = rememberCompanions(model, chatId, includeSideChats = parentId == null)
     var companionsSheet by remember { mutableStateOf<CompanionSection?>(null) }
     var showCompanions by remember { mutableStateOf(false) }
@@ -385,12 +378,8 @@ fun SessionScreen(
                     .imePadding()
                     .navigationBarsPadding(),
             ) {
-                // A Cloud chat out of credits says so once, above the composer.
-                androidx.compose.animation.AnimatedVisibility(cloudOutOfCredits) {
-                    CloudCreditsNotice(nudges, onAddCredits = onOpenBilling)
-                }
                 Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Banner(composer, connectivity?.state, onRetry = { runCatching { handle.retryDelivery() } }, cloud = if (isCloud) model.cloud else null, chatId = chatId, deviceId = row?.deviceId) }
+                    Box(Modifier.weight(1f)) { Banner(composer, connectivity?.state, onRetry = { runCatching { handle.retryDelivery() } }, isCloud = row?.isCloud == true) }
                     CompanionStrip(companions, onTap = { section -> onShowCompanions?.invoke(section) ?: run { companionsSheet = section; showCompanions = true } }, modifier = if (companions.isEmpty) Modifier else Modifier.padding(vertical = 6.dp))
                 }
                 val input = composer.openInput
@@ -398,11 +387,7 @@ fun SessionScreen(
                 if (input != null) {
                     QuestionPanel(input) { answers -> runCatching { handle.respondInput(input.requestId, answers) } }
                 } else {
-                    Composer(model, core, handle, composer, row, transcript, draft, openModelPicker = openPicker, beforeSend = {
-                        // Out of credits, a Cloud send can't wake its machine: say so instead of a send that never lands.
-                        if (cloudOutOfCredits) nudges++
-                        !cloudOutOfCredits
-                    })
+                    Composer(model, core, handle, composer, row, transcript, draft, openModelPicker = openPicker)
                 }
             }
         }
@@ -427,18 +412,13 @@ fun SessionScreen(
     }
 
     if (confirmDelete) {
-        // Permanent, like the desktop's dialog; a Cloud session's machine goes with it.
+        // Permanent, like the desktop's dialog.
         val name = row?.takeIf { it.hasTitle }?.title ?: "New session"
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmDelete = false },
             icon = { ZIcon(ZIcons.Delete, null) },
             title = { Text("Delete session?") },
-            text = {
-                Text(
-                    if (row?.isCloud == true) "\u201C$name\u201D and its Cloud machine will be permanently deleted, with anything not pushed from it. This can\u2019t be undone."
-                    else "\u201C$name\u201D will be permanently deleted. This can\u2019t be undone.",
-                )
-            },
+            text = { Text("\u201C$name\u201D will be permanently deleted. This can\u2019t be undone.") },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirmDelete = false
@@ -476,7 +456,7 @@ private val FADE = 44.dp
 
 /** The status pill above the composer (iOS SessionChrome banner). */
 @Composable
-private fun Banner(c: ComposerState, connectivity: ConnectivityState?, onRetry: () -> Unit, cloud: sh.zeron.android.core.CloudStore? = null, chatId: String = "", deviceId: String? = null) {
+private fun Banner(c: ComposerState, connectivity: ConnectivityState?, onRetry: () -> Unit, isCloud: Boolean = false) {
     // Reconnect countdowns tick each second.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val retryAt = c.room.retryAtMs
@@ -488,14 +468,7 @@ private fun Banner(c: ComposerState, connectivity: ConnectivityState?, onRetry: 
             }
         }
     }
-    // A Cloud chat whose send can't land says why: out of credits the notice
-    // above already does; a failed machine is named.
-    if (cloud != null && c.sendState == SendState.FAILED) {
-        LaunchedEffect(Unit) { cloud.refreshSessions() }
-        if (cloud.outOfCredits) return
-        cloud.sessionError(chatId, deviceId)?.let { return StatusBanner("Cloud machine: $it", "Retry" to onRetry) }
-    }
-    val text = bannerText(c.sendState, c.host.name, isCloud = cloud != null, connectivity, c.room.connected, retryAt, now) ?: return
+    val text = bannerText(c.sendState, c.host.name, isCloud, connectivity, c.room.connected, retryAt, now) ?: return
     StatusBanner(text, if (c.sendState == SendState.FAILED) "Retry" to onRetry else null)
 }
 
@@ -562,38 +535,11 @@ private fun EmptyTranscriptNotice(notice: EmptyNotice) {
     }
 }
 
-/** Whose logins an error card's "Log in" opens: Cloud's for a Cloud chat, else the host's. */
+/** Whose logins an error card's "Log in" opens: the host's (Cloud chats have none). */
 fun signInTarget(model: AppModel, chatId: String): AccountsTarget? {
     val row = model.row(chatId) ?: return null
+    if (row.isCloud) return null
     val harness = row.harness ?: "claude-code"
-    if (row.isCloud) return sh.zeron.android.core.CloudStore.agents.firstOrNull { it.harness == harness }?.let { AccountsTarget.Cloud(it) }
     val label = row.harnessLabel ?: uniffi.zeron_core.agentLoginRules(harness).name.ifEmpty { harness }
     return AccountsTarget.Device(row.deviceId, model.deviceName(row.deviceId), harness, label)
-}
-
-/** "Out of Cloud credits" with its one way forward; a refused send shakes it. */
-@Composable
-private fun CloudCreditsNotice(nudges: Int, onAddCredits: () -> Unit) {
-    val shake = remember { androidx.compose.animation.core.Animatable(0f) }
-    val view = androidx.compose.ui.platform.LocalView.current
-    LaunchedEffect(nudges) {
-        if (nudges == 0) return@LaunchedEffect
-        view.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT)
-        for (x in listOf(-8f, 8f, -5f, 5f, -2f, 0f)) shake.animateTo(x, androidx.compose.animation.core.tween(50))
-    }
-    Surface(
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        modifier = Modifier
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .graphicsLayer { translationX = shake.value * density },
-    ) {
-        Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ZIcon(ZIcons.Warning, null, Modifier.size(18.dp))
-            androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
-            Text(sh.zeron.android.core.CloudStore.OUT_OF_CREDITS, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-            androidx.compose.material3.Button(onClick = onAddCredits, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)) { Text("Add credits") }
-        }
-    }
 }

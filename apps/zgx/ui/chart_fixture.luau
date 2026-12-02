@@ -124,7 +124,7 @@ local CHARTS: { { name: string, title: string, data: any } } = {
 			x = MONTHS,
 			series = {
 				{ name = "Authentication", values = { 10, 12, 11, 14, 13, 12 } },
-				{ name = "Billing service", values = { 20, 22, 21, 24, 23, 22 } },
+				{ name = "Search service", values = { 20, 22, 21, 24, 23, 22 } },
 				{ name = "Notifications", values = { 30, 32, 31, 34, 33, 32 } },
 				{ name = "Search indexer", values = { 40, 42, 41, 44, 43, 42 } },
 				{ name = "Thumbnails", values = { 50, 52, 51, 54, 53, 52 } },

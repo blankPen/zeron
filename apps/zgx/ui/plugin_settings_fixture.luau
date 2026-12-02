@@ -121,7 +121,7 @@ local function publish()
 					id = "parallax-scenes",
 					name = "Parallax scenes",
 					version = "1.0.0",
-					description = "Zeron's member-card scenes behind a new chat, each layer moving with the pointer.",
+					description = "Zeron's painted scenes behind a new chat, each layer moving with the pointer.",
 					author = { kind = "zeron" },
 					status = "on",
 					permissions = { "ui.change" },
@@ -176,7 +176,7 @@ local function publish()
 		table.insert(list, {
 			plugin = "parallax-scenes",
 			name = "Parallax scenes",
-			description = "Zeron's member-card scenes behind a new chat. Use it as the wallpaper here; Zeron's effect is drawn over the scene.",
+			description = "Zeron's painted scenes behind a new chat. Use it as the wallpaper here; Zeron's effect is drawn over the scene.",
 			settings = SCENES_SETTINGS,
 			values = scene_values,
 			status = {},

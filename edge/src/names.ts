@@ -18,7 +18,7 @@
  * keeps inviting under its name. WorkOS's template, not ours, renders the
  * email, so the edge can't neutralise characters in an old name there.
  */
-import { skeleton } from "./username";
+import { skeleton } from "./skeleton";
 
 /** Why a name was refused. */
 export type NameProblem = "characters" | "link" | "mixed_scripts" | "impersonation";

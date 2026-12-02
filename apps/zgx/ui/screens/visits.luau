@@ -7,7 +7,7 @@
 --   local visits = require("@screens/visits").new("settings", function() return page end)
 --   visits.once("members", load)        -- the first time this visit
 --   visits.again("members", load)       -- asked again now (Try again)
---   visits.ask_until_answered("orgs", ask); visits.answer("orgs"); visits.answered("orgs")
+--   visits.ask_until_answered("username", ask); visits.answer("username"); visits.answered("username")
 --
 -- `prefix` keeps each user's states apart; `place` says where it is (its
 -- changing starts the next visit).

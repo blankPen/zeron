@@ -18,8 +18,7 @@ export const forward = (
   path: string,
   search?: string,
   roomKind?: "workspace",
-  callerDevice?: string,
-  runnerEpoch?: number
+  callerDevice?: string
 ): Promise<Response> => {
   const stub = ns.get(ns.idFromName(name));
   const url = new URL(request.url);
@@ -32,8 +31,9 @@ export const forward = (
   // can assert it. Do not drop this line; passthrough would let a caller
   // choose their own room kind.
   headers.delete(ROOM_KIND_HEADER);
-  // Same discipline for the runner device: only a verified runner JWT sets
-  // it (RegistryRoom narrows such callers to the rows their device hosts).
+  // The runner headers are gone with the Cloud device, but they are still
+  // stripped: they are Worker-controlled trust headers, and a caller must
+  // never be able to set one, even one nobody reads.
   headers.delete(RUNNER_DEVICE_HEADER);
   headers.delete(RUNNER_ACCOUNT_HEADER);
   headers.delete(RUNNER_EPOCH_HEADER);
@@ -42,13 +42,6 @@ export const forward = (
   headers.set(AUTH_USER_HEADER, auth.userId);
   if (callerDevice) headers.set(CALLER_DEVICE_HEADER, callerDevice);
   if (roomKind) headers.set(ROOM_KIND_HEADER, roomKind);
-  // A runner without a device id (never minted) owns nothing: fail closed.
-  if (auth.kind === "runner") {
-    headers.set(RUNNER_DEVICE_HEADER, auth.deviceId ?? "-");
-    if (auth.accountDeviceId) headers.set(RUNNER_ACCOUNT_HEADER, auth.accountDeviceId);
-    // Admitted by its reach alone: revocable (runner-revocation.ts).
-    if (runnerEpoch !== undefined) headers.set(RUNNER_EPOCH_HEADER, String(runnerEpoch));
-  }
   return stub.fetch(new Request(url.toString(), { method: request.method, body: request.body, headers }));
 };
 

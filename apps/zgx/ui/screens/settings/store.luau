@@ -1,27 +1,18 @@
--- The account's side of Settings: your profile and card, the organization
--- you work in, its members and its open invitations. Each is the edge's,
--- through the host (src/settings.rs, src/auth.rs); the pages read these
--- states and ask for what changes them. A list's rows carry an `id` (a
--- membership's, an invitation's), so a page keys its rows by it and they
--- change in place. Every change shows at once and goes back if the edge
--- refuses it, saying why in a toast.
+-- The account's side of Settings: your profile and your username. Each is
+-- the edge's, through the host (src/settings.rs, src/auth.rs); the pages
+-- read these states and ask for what changes them. Every change shows at
+-- once and goes back if the edge refuses it, saying why in a toast.
 --
 --   store.me:get()            { first_name?, last_name?, name?, email? }?
---   store.card:get()          your card (account/api's Card), or nil
 --   store.username:get()      your username, or nil
---   store.org:get()           { organization_id, name, role? }, the one worked in
---   store.members:get()       { Member }
---   store.invitations:get()   { Invitation } (an admin's only)
---   store.status:get()[what]  "loading" | "ready" | "failed" (me, card, org,
---                             members, invitations)
---   store.load_* / rename / rename_org / remove / set_role / revoke /
---   resend / invite
+--   store.status:get()[what]  "loading" | "ready" | "failed" (me, username)
+--   store.load_me / load_username / rename / set_title / set_photo /
+--   delete_account
 
 local host = require("@app/screens/settings/host")
 local api = require("@account/api")
 local auth = require("@account/auth")
 local toast = require("@ds/toast")
-local PrivateText = require("@ds/private_text")
 
 local M = {}
 
@@ -35,26 +26,9 @@ export type Me = {
 	title: string?,
 	avatar: string?,
 }
-export type Member = {
-	id: string,
-	name: string?,
-	email: string?,
-	role: string?,
-	you: boolean?,
-	avatar: string?,
-	title: string?,
-	username: string?,
-	joined_at: string?,
-}
-export type Invitation = { id: string, email: string, state: string?, expires_at: string?, created_at: string? }
-export type Org = { organization_id: string, name: string, role: string? }
 
 M.me = ui.state("settings_me", nil :: Me?)
-M.card = ui.state("settings_card", nil :: api.Card?)
 M.username = ui.state("settings_username", nil :: string?)
-M.org = ui.state("settings_org", nil :: Org?)
-M.members = ui.state("settings_members", {} :: { Member })
-M.invitations = ui.state("settings_invitations", {} :: { Invitation })
 M.status = ui.state("settings_status", {} :: { [string]: string })
 -- Your photo as last heard, by whose it is: kept across launches so the
 -- sidebar shows it before anything is asked (`M.photo()`).
@@ -67,17 +41,6 @@ end
 function M.state(what: string): string
 	return M.status:get()[what] or "loading"
 end
-
--- The organization the session works in, by its id.
-local function org_id(): string?
-	local a = auth.account:peek() :: any
-	return a.organization_id
-end
--- Whether you can change the organization (rename it, invite, remove).
-M.admin = ui.computed(function(): boolean
-	local o = M.org:get()
-	return o ~= nil and o.role == "admin"
-end)
 
 -- Each load's answers count only while it is the latest of its kind.
 local latest: { [string]: number } = {}
@@ -96,13 +59,9 @@ end
 -- What a refusal says, said as what happened (each a key, read in the
 -- locale shown when it's said).
 local SAYS: { [string]: string } = {
-	refused = "settings.store.says.refused",
-	self = "settings.store.says.self",
 	not_found = "settings.store.says.not_found",
 	invalid = "settings.store.says.invalid",
 	too_large = "settings.store.says.too_large",
-	last_admin = "settings.store.says.last_admin",
-	busy = "settings.store.says.busy",
 	try_again = "settings.store.says.try_again",
 	timed_out = "settings.store.says.timed_out",
 	outdated = "settings.engine.outdated",
@@ -158,14 +117,11 @@ local function want(url: string?)
 	end, function() end)
 end
 
--- The photos shown: yours, and your organization's members'.
+-- The photos shown: yours.
 ui.effect(function()
 	want(M.photo())
 	local me = M.me:get()
 	want(me and me.avatar)
-	for _, m in M.members:get() do
-		want(m.avatar)
-	end
 end)
 
 function M.load_me()
@@ -185,115 +141,26 @@ function M.load_me()
 	end)
 end
 
--- Your username, then your card (none yet: no username).
-function M.load_card()
-	local current = ask("card")
-	if M.card:peek() == nil then
-		set_status("card", "loading")
+-- Your username, or nil (none chosen yet).
+function M.load_username()
+	local current = ask("username")
+	if M.username:peek() == nil then
+		set_status("username", "loading")
 	end
 	api.username():after(function(name: string?)
-		if not current() then
-			return
+		if current() then
+			M.username:set(name)
+			set_status("username", "ready")
 		end
-		M.username:set(name)
-		if not name then
-			M.card:set(nil)
-			set_status("card", "ready")
-			return
-		end
-		api.card(name):after(function(card: api.Card?)
-			if current() then
-				M.card:set(card)
-				set_status("card", "ready")
-			end
-		end, function()
-			if current() then
-				set_status("card", "failed")
-			end
-		end)
 	end, function()
 		if current() then
-			set_status("card", "failed")
+			set_status("username", "failed")
 		end
 	end)
 end
 
--- The organization worked in, from those you're in.
-function M.load_org()
-	local current = ask("org")
-	if M.org:peek() == nil then
-		set_status("org", "loading")
-	end
-	api.orgs():after(function(orgs: { api.Org })
-		if not current() then
-			return
-		end
-		local id = org_id()
-		local found: Org? = nil
-		for _, o in orgs do
-			if o.organization_id == id or (id == nil and found == nil) then
-				found = { organization_id = o.organization_id, name = o.name, role = o.role }
-			end
-		end
-		M.org:set(found)
-		set_status("org", "ready")
-		if found then
-			M.load_members()
-			if found.role == "admin" then
-				M.load_invitations()
-			else
-				M.invitations:set({})
-				set_status("invitations", "ready")
-			end
-		end
-	end, function()
-		if current() then
-			set_status("org", "failed")
-		end
-	end)
-end
-
-function M.load_members()
-	local o = M.org:peek()
-	if not o then
-		return
-	end
-	local current = ask("members")
-	if #M.members:peek() == 0 then
-		set_status("members", "loading")
-	end
-	host.call("account.members", o.organization_id):after(function(list: any)
-		if current() then
-			M.members:set(list)
-			set_status("members", "ready")
-		end
-	end, function()
-		if current() then
-			set_status("members", "failed")
-		end
-	end)
-end
-
-function M.load_invitations()
-	local o = M.org:peek()
-	if not o then
-		return
-	end
-	local current = ask("invitations")
-	host.call("account.invitations", o.organization_id):after(function(list: any)
-		if current() then
-			M.invitations:set(list)
-			set_status("invitations", "ready")
-		end
-	end, function()
-		if current() then
-			set_status("invitations", "failed")
-		end
-	end)
-end
-
--- Your name: shown at once, on your card too; back as it was if refused.
--- `done(ok)` once it's settled.
+-- Your name: shown at once; back as it was if refused. `done(ok)` once it's
+-- settled.
 function M.rename(name: string, done: ((ok: boolean) -> ())?)
 	local before = M.me:peek()
 	local first, rest = string.match(name, "^%s*(%S+)%s*(.-)%s*$")
@@ -303,13 +170,6 @@ function M.rename(name: string, done: ((ok: boolean) -> ())?)
 		name = name,
 		email = if before then before.email else nil,
 	})
-	local card = M.card:peek()
-	local card_before = card
-	if card and first then
-		local c = table.clone(card) :: any
-		c.first_name = first
-		M.card:set(c)
-	end
 	host.call("account.rename", name):after(function(me: any)
 		heard_me(me)
 		if done then
@@ -317,127 +177,10 @@ function M.rename(name: string, done: ((ok: boolean) -> ())?)
 		end
 	end, function(err: any)
 		M.me:set(before)
-		M.card:set(card_before)
 		failed(ui.t("settings.store.couldnt_save_name"), err)
 		if done then
 			done(false)
 		end
-	end)
-end
-
-function M.rename_org(name: string, done: ((ok: boolean) -> ())?)
-	local before = M.org:peek()
-	if not before then
-		return
-	end
-	local o = table.clone(before) :: any
-	o.name = name
-	M.org:set(o)
-	host.call("account.rename_org", { organization_id = before.organization_id, name = name }):after(function()
-		if done then
-			done(true)
-		end
-	end, function(err: any)
-		M.org:set(before)
-		failed(ui.t("settings.store.couldnt_rename_org"), err)
-		if done then
-			done(false)
-		end
-	end)
-end
-
-local function index_of(list: { any }, id: string): number?
-	for i, item in list do
-		if item.id == id then
-			return i
-		end
-	end
-	return nil
-end
-
--- Someone out of the organization: gone from the list at once, back in
--- their place if the edge refuses.
-function M.remove(id: string)
-	local o = M.org:peek()
-	local at = index_of(M.members:peek(), id)
-	if not o or not at then
-		return
-	end
-	local member = M.members:peek()[at]
-	M.members:remove(at)
-	host.call("account.remove_member", { organization_id = o.organization_id, id = id }):after(function() end, function(err: any)
-		local now = M.members:peek()
-		M.members:insert(math.min(at, #now + 1), member)
-		local who = member.name or member.email
-		failed(if who then ui.t("settings.store.couldnt_remove", { name = who }) else ui.t("settings.store.couldnt_remove_them"), err)
-	end)
-end
-
-function M.set_role(id: string, role: string)
-	local o = M.org:peek()
-	local at = index_of(M.members:peek(), id)
-	if not o or not at then
-		return
-	end
-	local before = M.members:peek()[at].role
-	if before == role then
-		return
-	end
-	M.members:set_key({ at, "role" }, role)
-	host.call("account.set_role", { organization_id = o.organization_id, id = id, role = role }):after(function() end, function(err: any)
-		local i = index_of(M.members:peek(), id)
-		if i then
-			M.members:set_key({ i, "role" }, before)
-		end
-		failed(ui.t("settings.store.couldnt_change_role"), err)
-	end)
-end
-
--- An invitation taken back: gone at once, back if refused.
-function M.revoke(id: string)
-	local o = M.org:peek()
-	local at = index_of(M.invitations:peek(), id)
-	if not o or not at then
-		return
-	end
-	local invitation = M.invitations:peek()[at]
-	M.invitations:remove(at)
-	host.call("account.revoke_invite", { organization_id = o.organization_id, id = id }):after(function() end, function(err: any)
-		local now = M.invitations:peek()
-		M.invitations:insert(math.min(at, #now + 1), invitation)
-		failed(ui.t("settings.store.couldnt_revoke"), err)
-	end)
-end
-
-function M.resend(id: string)
-	local o = M.org:peek()
-	local at = index_of(M.invitations:peek(), id)
-	if not o or not at then
-		return
-	end
-	local email = M.invitations:peek()[at].email
-	host.call("account.resend_invite", { organization_id = o.organization_id, id = id }):after(function()
-		-- (No address while they're hidden on screen.)
-		toast.show { title = ui.t("settings.store.invitation_resent"):get(), body = if PrivateText.hidden:peek() then nil else email, tone = "success" }
-		M.load_invitations()
-	end, function(err: any)
-		failed(ui.t("settings.store.couldnt_resend"), err)
-	end)
-end
-
--- Invites `emails` as members: `done(invited)` with who was sent one and
--- who wasn't (account/api's Invited), or `done(nil, word)`.
-function M.invite(emails: { string }, done: (invited: api.Invited?, word: string?) -> ())
-	local o = M.org:peek()
-	if not o then
-		done(nil, "failed")
-		return
-	end
-	api.invite(o.organization_id, emails):after(function(invited: api.Invited)
-		M.load_invitations()
-		done(invited, nil)
-	end, function(err: any)
-		done(nil, said(err))
 	end)
 end
 
@@ -489,8 +232,8 @@ end
 -- deletes it only just after you've signed in again (no agent on this Mac
 -- can): asked for that, the browser opens on signing in again and
 -- `signing_in()` is told, then the deletion lands once you have.
--- `done(word)`: nil once it's gone, else what stopped it ("last_admin",
--- "invalid", "cancelled", "timed_out", …).
+-- `done(word)`: nil once it's gone, else what stopped it ("invalid",
+-- "cancelled", "timed_out", …).
 function M.delete_account(confirm: string, done: (word: string?) -> (), signing_in: (() -> ())?)
 	host.call("account.delete", { confirm = confirm }):after(function()
 		done(nil)
@@ -519,11 +262,7 @@ end
 function M.forget()
 	ui.batch(function()
 		M.me:set(nil)
-		M.card:set(nil)
 		M.username:set(nil)
-		M.org:set(nil)
-		M.members:set({})
-		M.invitations:set({})
 		M.status:set({})
 		photo_cache:set({ user = "", avatar = "" })
 	end)

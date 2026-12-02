@@ -208,8 +208,8 @@ pub fn long_running_setup() {
 /// Headed and headless are separate files so an embedded-engine app and a
 /// daemon on the same machine never interleave writes.
 ///
-/// More than one: a Cloud machine starts its engine on every wake, and an update
-/// on wake starts it twice more (the new version's trial, and the old one again
+/// More than one: a headless engine starts on every wake, and an update on
+/// wake starts it twice more (the new version's trial, and the old one again
 /// if the trial fails). Keeping only the last launch lost the log that said why a
 /// trial failed by the time anyone looked.
 ///
@@ -236,7 +236,7 @@ const LOG_LIMIT: u64 = 64 * 1024 * 1024;
 const KEEP_PREVIOUS: usize = 10;
 
 /// What the earlier logs may weigh together; the oldest go first. `.old` stays
-/// whatever its size. A Cloud machine's disk is copied back in on every wake, so
+/// whatever its size. A machine's disk may be copied back in on every wake, so
 /// this is no more than the one `.old` a log could already reach.
 const HISTORY_LIMIT: u64 = LOG_LIMIT;
 
@@ -252,7 +252,7 @@ fn previous_log(path: &std::path::Path, generation: usize) -> std::path::PathBuf
 
 /// Move the earlier logs back one place, dropping the oldest, then `path` to
 /// `.old`. Renames and removals only: nothing is read, so a disk restoring itself
-/// lazily (a woken Cloud machine) fetches none of it. `Err` when `path` couldn't
+/// lazily (a restored disk) fetches none of it. `Err` when `path` couldn't
 /// move (Windows, while it's open).
 fn shift_logs(path: &std::path::Path, keep: usize, limit: u64) -> std::io::Result<()> {
     let _ = std::fs::remove_file(previous_log(path, keep));
@@ -456,9 +456,9 @@ mod log_history_tests {
         std::fs::read_to_string(path).ok()
     }
 
-    /// A woken Cloud machine that updates starts three times (the wake, the new
-    /// version's trial, the old version after a failed trial): the trial's log has
-    /// to outlive the start after it, and the wake after that.
+    /// A headless engine that updates on wake starts three times (the wake, the
+    /// new version's trial, the old version after a failed trial): the trial's log
+    /// has to outlive the start after it, and the wake after that.
     #[test]
     fn several_launches_back_are_kept_newest_first() {
         let dir = tempfile::tempdir().unwrap();

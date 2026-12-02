@@ -61,7 +61,7 @@ jobs:
             apps/zgx/src apps/zgx/native apps/zgx/pixels apps/zgx/assets apps/zgx/.cargo \
             apps/zgx/build.rs apps/zgx/Cargo.toml apps/zgx/Cargo.lock \
             dist/macos scripts/package-zgx-macos.sh "${windows_package_paths[@]}"
-          scope edge edge apps/card-web
+          scope edge edge
           scope installer edge/src/install.sh scripts/package-linux.sh scripts/test-linux-desktop-entry.sh dist/zeron.desktop dist/zeron.png scripts/ci/apt-install.sh
           scope windows-package "${windows_package_paths[@]}"
           mobile_paths=("${toolchain_paths[@]}" crates/mobile crates/mobile-bindgen crates/client assets/fonts)
@@ -109,21 +109,13 @@ jobs:
           cache: npm
           cache-dependency-path: |
             edge/package-lock.json
-            edge/vault/package-lock.json
-      - name: Exercise the coordinator and card pages
+      - name: Exercise the edge coordinator
         if: needs.scope.outputs.edge == 'true'
         working-directory: edge
         run: |
           npm ci
           npm run typecheck
           npm run build
-          npm test
-      - name: Exercise the credential vault
-        if: needs.scope.outputs.edge == 'true'
-        working-directory: edge/vault
-        run: |
-          npm ci
-          npm run typecheck
           npm test
       - name: Exercise the Linux installers
         if: needs.scope.outputs.installer == 'true'

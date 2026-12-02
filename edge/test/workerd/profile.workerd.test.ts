@@ -86,7 +86,7 @@ const keyOf = (avatar: unknown): string => {
 };
 
 describe("Profile's routes' bearer", () => {
-  it("answers 401 without one and 403 for a runner token", async () => {
+  it("answers 401 without one", async () => {
     const orgId = newId("org");
     const { userId } = await member(orgId, "member");
     for (const [method, path] of [
@@ -95,7 +95,6 @@ describe("Profile's routes' bearer", () => {
       ["DELETE", "/auth/me/photo"]
     ] as const) {
       expect((await send(method, path)).status, `${method} ${path}`).toBe(401);
-      expect((await send(method, path, `runner:${userId}@${orgId}:cloud-1`)).status, `${method} ${path}`).toBe(403);
     }
     expect((await workos()).users.some((u) => u.id === userId)).toBe(true);
   });
@@ -175,7 +174,6 @@ describe("an image of one's own (a project's icon)", () => {
     big.set(PNG);
     expect((await send("PUT", "/auth/me/images", userId, { bytes: big })).status).toBe(413);
     expect((await send("PUT", "/auth/me/images")).status).toBe(401);
-    expect((await send("PUT", "/auth/me/images", `runner:${userId}@${orgId}:cloud-1`, { bytes: PNG })).status).toBe(403);
     expect((await send("DELETE", `/auth/me/images/${"0".repeat(32)}`)).status).toBe(401);
   });
 });
@@ -266,7 +264,7 @@ describe("deleting an account", () => {
     const { userId, email } = await member(orgId, "member", { first_name: "Gone" });
     await recorded(userId, email);
     const username = `d${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    expect((await directory().claimUsername(userId, username, 1)).error).toBeUndefined();
+    expect((await directory().claimUsername(userId, username)).error).toBeUndefined();
     await call("PATCH", "/auth/me", userId, { title: "Leaving" });
     const key = keyOf(((await (await send("PUT", "/auth/me/photo", userId, { bytes: PNG })).json()) as { avatar: string }).avatar);
     const ticket = await signIn(userId);
@@ -285,7 +283,6 @@ describe("deleting an account", () => {
     expect(state.memberships.some((m) => m.user_id === userId)).toBe(false);
     expect(await directory().profiles([userId])).toEqual({});
     expect(await directory().username(userId)).toBeNull();
-    expect(await directory().card(username)).toBeUndefined();
     expect((await send("GET", `/auth/avatars/${key}`)).status).toBe(404);
     // Nothing of theirs in the logs.
     const text = JSON.stringify(logged);
@@ -320,7 +317,7 @@ describe("deleting an account", () => {
     const { userId, email } = await member(orgId, "member");
     await recorded(userId, email);
     const username = `r${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    expect((await directory().claimUsername(userId, username, 1)).error).toBeUndefined();
+    expect((await directory().claimUsername(userId, username)).error).toBeUndefined();
     const key = keyOf(((await (await send("PUT", "/auth/me/photo", userId, { bytes: PNG })).json()) as { avatar: string }).avatar);
     // WorkOS deleted them, but the edge never got to its part.
     await fetch(`https://api.workos.com/user_management/users/${userId}`, { method: "DELETE" });
@@ -334,7 +331,7 @@ describe("deleting an account", () => {
     // Retired: no one else can take the name.
     const other = await member(newId("org"), "member");
     await recorded(other.userId, other.email);
-    expect((await directory().claimUsername(other.userId, username, 1)).error).toBeDefined();
+    expect((await directory().claimUsername(other.userId, username)).error).toBeDefined();
   });
 
   it("leaves nothing changed when WorkOS fails, and a retry then finishes", async () => {

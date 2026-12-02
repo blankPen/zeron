@@ -9,7 +9,7 @@ pub mod attachment_mentions;
 pub mod chat_mentions;
 pub mod delegation;
 pub mod change_request_assessment;
-pub mod cloud;
+pub mod cloud_markers;
 pub mod device_paths;
 pub mod entities;
 pub mod annotation;
@@ -31,12 +31,13 @@ pub mod voice;
 pub mod workspace;
 
 pub use agent::*;
-pub use cloud::*;
+pub use cloud_markers::*;
 pub use delegation::{
     CohortDisposition, CompletionWake, DelegatedInput, DelegatedStatus, DelegatedTask, DelegatedTaskView,
     DelegationBaseline, DelegationMode, DeliveryState, WakeItem, WakeKind, WakeNotice,
 };
 pub use entities::*;
+pub use providers::VaultProvider;
 pub use mcp::*;
 pub use preview::*;
 pub use program_status::*;

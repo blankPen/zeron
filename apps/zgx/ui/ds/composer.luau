@@ -72,13 +72,12 @@ type ViewGeometry = {
 -- it and the window's size (either may be missing).
 export type Usage = context_usage.Usage
 
--- A device it can run on: its name; Cloud (a machine of its own), this
--- device ("You"), or one out of reach.
+-- A device it can run on: its name, this device ("You"), or one out of
+-- reach.
 -- `disabled`: shown but not to be picked, `description` saying why.
 export type Device = {
 	value: string,
 	label: string,
-	cloud: boolean?,
 	you: boolean?,
 	offline: boolean?,
 	description: string?,
@@ -100,9 +99,7 @@ export type Notice = {
 	quiet: boolean?,
 }
 export type Answer = { values: { string }, text: string }
--- Where an existing chat works (`branch_fixed`). On Cloud (`cloud`): a
--- machine of its own, and what it reaches (`reach`: "devices" | "isolated",
--- nil while not known).
+-- Where an existing chat works (`branch_fixed`).
 export type Fixed = {
 	device: string?,
 	name: string?,
@@ -111,8 +108,6 @@ export type Fixed = {
 	hue: string?,
 	src: string?,
 	emoji: string?,
-	cloud: boolean?,
-	reach: string?,
 }
 export type Sizes = { rest: number, target: number, presented: number, active: boolean, ready: boolean, settling: boolean, context: number }
 export type Props = {
@@ -194,15 +189,8 @@ export type Props = {
 	-- Where an existing chat works, fixed (its branch, live, whether its
 	-- folder is a worktree, and its project's name, hue and artwork): the
 	-- chip says so, and its panel shows where it works with nothing to
-	-- change, as a chat can't move; but a Cloud chat's reach, which
-	-- `on_reach` changes. Nil (a new chat): the picker.
+	-- change, as a chat can't move. Nil (a new chat): the picker.
 	branch_fixed: (() -> Fixed?)?,
-	on_reach: ((reach: string) -> ())?,
-	-- On Cloud, what a new chat's machine reaches ("devices" | "isolated";
-	-- nil: `reach_default`, the account's). No default (an edge that can't
-	-- keep one), no choice.
-	reach: State<string?>?,
-	reach_default: (() -> string?)?,
 	on_send: ((text: string) -> ())?,
 	on_stop: (() -> ())?,
 	-- A bare Escape no one else took (no mention list, question or
@@ -475,21 +463,6 @@ local function CHECKOUTS(): { Choice }
 	}
 end
 
--- What a Cloud chat's machine reaches, as Zeron offers it: the person's
--- other devices, or nothing past itself and the chats it starts.
-local function REACHES(): { Choice }
-	return {
-	worded({ value = "devices", icon = "monitor" }, {
-		label = "ds.composer.reach.devices",
-		description = "ds.composer.reach.devices_hint",
-	}),
-	worded({ value = "isolated", icon = "shield-check" }, {
-		label = "ds.composer.reach.isolated",
-		description = "ds.composer.reach.isolated_hint",
-	}),
-	}
-end
-
 -- A menu row, the menus' own: compact, full width, washed under the
 -- pointer.
 local function menu_row(props: ContainerProps): Node
@@ -671,25 +644,9 @@ export type Project = {
 -- What working in no project is, among the projects.
 local NO_PROJECT = "none"
 
--- Whether the device chosen is Cloud (a device row marked `cloud`): a
--- machine of its own, so no checkout to choose.
-local function on_cloud(device: State<string?>?, devices: any): boolean
-	if not device or not devices then
-		return false
-	end
-	local chosen = device:get()
-	for _, d in list_of(devices) :: { Device } do
-		if d.value == chosen then
-			return d.cloud == true
-		end
-	end
-	return false
-end
-
 -- The head of where-it-works's panel: "Work in", then the device it runs
--- on, the project there and the checkout (on Cloud, what its machine
--- reaches instead), each a row opening its choices beside the panel (the
--- project's with "New project" under them).
+-- on, the project there and the checkout, each a row opening its choices
+-- beside the panel (the project's with "New project" under them).
 local function work_in(
 	corridor: Menu.Corridor,
 	project: State<string?>?,
@@ -697,9 +654,7 @@ local function work_in(
 	on_new_project: (() -> ())?,
 	checkout: State<string?>?,
 	device: State<string?>?,
-	devices: ({ Device } | State<{ Device }> | () -> { Device })?,
-	reach: State<string?>?,
-	reach_default: (() -> string?)?
+	devices: ({ Device } | State<{ Device }> | () -> { Device })?
 ): Node
 	local rows: { Node } = {
 		Menu.Heading { locale.t("ds.composer.work_in") },
@@ -709,7 +664,7 @@ local function work_in(
 		local function choices(): { Choice }
 			local out: { Choice } = {}
 			for _, d in list_of(devices) :: { Device } do
-				local icon: Icon.Name = if d.cloud then "cloud" else "monitor"
+				local icon: Icon.Name = "monitor"
 				table.insert(out, {
 					value = d.value,
 					label = d.label,
@@ -749,8 +704,7 @@ local function work_in(
 			end
 			return out
 		end
-		-- Under the projects, together: working in none, and making one. (Not
-		-- none on Cloud: its machine clones a project's repository.)
+		-- Under the projects, together: working in none, and making one.
 		local p = project
 		table.insert(
 			rows,
@@ -760,9 +714,6 @@ local function work_in(
 					on_click = function()
 						p:set(NO_PROJECT)
 					end,
-					shown = function(): boolean
-						return not on_cloud(device, devices)
-					end,
 				}, { label = "ds.composer.project.none_action" }),
 				worded({ icon = "plus", on_click = on_new_project }, { label = "ds.composer.project.new" }),
 			}, function(): { Choice }
@@ -770,8 +721,8 @@ local function work_in(
 			end)
 		)
 	end
-	if checkout then
 		-- Whether the project chosen is a folder with no git.
+	if checkout then
 		local function plain(): boolean
 			if not project or not projects then
 				return false
@@ -784,35 +735,21 @@ local function work_in(
 			end
 			return false
 		end
-		-- A checkout is a project's: with none, no row; nor in a folder with
-		-- no git, with only itself to work in; nor on Cloud, whose machine
-		-- checks the repository out on its own.
+		-- A checkout is a project's: with none, no row; nor in a folder
+		-- with no git, with only itself to work in.
 		table.insert(
 			rows,
 			ui.show(function(): boolean
-				return (project == nil or project:get() ~= NO_PROJECT) and not plain() and not on_cloud(device, devices)
+				return (project == nil or project:get() ~= NO_PROJECT) and not plain()
 			end, submenu(corridor, locale.t("ds.composer.checkout.label"), checkout, CHECKOUTS, 2))
-		)
-	end
-	if reach and reach_default then
-		-- On Cloud, in the checkout's place: whether its machine reaches your
-		-- other devices (none chosen: the account's default).
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return on_cloud(device, devices) and reach_default() ~= nil
-			end, submenu(corridor, locale.t("ds.composer.reach.label"), reach, REACHES, function(): number
-				return if reach_default() == "isolated" then 2 else 1
-			end))
 		)
 	end
 	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
 end
 
 -- The same head for an existing chat, which can't move: where it works,
--- said in rows that open nothing; and on Cloud, what its machine reaches,
--- which `on_reach` changes (shown at once, the chat's own following).
-local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?): Node
+-- said in rows that open nothing.
+local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?): Node
 	local function f(): Fixed
 		return fixed() or { worktree = false }
 	end
@@ -822,37 +759,21 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 			return f().device ~= nil
 		end, fixed_row(locale.t("ds.composer.device.label"), function(): Choice
 			local it = f()
-			return { value = it.device or "", label = it.device or "", icon = if it.cloud then "cloud" else "monitor" }
+			return { value = it.device or "", label = it.device or "", icon = "monitor" }
 		end)),
 		fixed_row(locale.t("ds.composer.project.label"), function(): Choice
 			local it = f()
-			if it.project then
+			return { value = it.device or "", label = it.device or "", icon = "monitor" }
 				return { value = it.project, label = it.project, hue = it.hue, src = it.src, emoji = it.emoji }
 			end
 			return worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" })
 		end),
 		ui.show(function(): boolean
-			local it = f()
-			return it.project ~= nil and not it.cloud
+			return f().project ~= nil
 		end, fixed_row(locale.t("ds.composer.checkout.label"), function(): Choice
 			return CHECKOUTS()[if f().worktree then 2 else 1]
 		end)),
 	}
-	if on_reach then
-		local reach = ui.use_state(nil :: string?)
-		ui.effect(function()
-			local now = f().reach
-			if reach:peek() ~= now then
-				reach:set(now)
-			end
-		end)
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return f().cloud == true and f().reach ~= nil
-			end, submenu(corridor, locale.t("ds.composer.reach.label"), reach, REACHES, 1, nil, nil, nil, on_reach))
-		)
-	end
 	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
 end
 
@@ -891,8 +812,8 @@ local function ring(used: number | () -> number, usage: (() -> Usage?)?, side: (
 	return ui.presence(side, build)
 end
 
--- Where it works, as a line: where it runs (a worktree's glyph, Cloud's,
--- or a folder: a local checkout's, or no project's), the project's name ›
+-- Where it works, as a line: where it runs (a worktree's glyph, or a
+-- folder: a local checkout's, or no project's), the project's name ›
 -- the branch. No project: the folder and "No project". The branch gives
 -- way first as room runs short, to a sliver, then the name, to
 -- PROJECT_MIN; folded, the glyph alone. Its ink is the chip's own (the
@@ -904,8 +825,7 @@ type Place = {
 	project: () -> Project?,
 	in_project: () -> boolean,
 	branch: () -> string,
-	-- Where it runs off the branch: "worktree", "cloud", or nil (a local
-	-- checkout).
+	-- Where it runs off the branch: "worktree", or nil (a local checkout).
 	glyph: () -> Icon.Name?,
 	folded: () -> boolean,
 	-- Told the name's own width as it's laid out (the footer's fold reads it).
@@ -949,8 +869,8 @@ local function place_line(p: Place): { Child }
 			end
 		end)
 	end
-	-- What leads: where it runs (a worktree's glyph, Cloud's, or a folder:
-	-- a local checkout's, or no project's).
+	-- What leads: where it runs (a worktree's glyph, or a folder: a local
+	-- checkout's, or no project's).
 	local function lead(): string
 		return if p.in_project() then p.glyph() or "folder" else "folder"
 	end
@@ -2411,9 +2331,7 @@ return ui.component(function(props: Props): Node
 						props.on_new_project,
 						checkout,
 						props.device,
-						props.devices :: any,
-						props.reach,
-						props.reach_default
+						props.devices :: any
 					)
 					else nil
 			end
@@ -2451,12 +2369,9 @@ return ui.component(function(props: Props): Node
 				end
 				return v or locale.s("ds.composer.branch.no_ref")
 			end
-			-- Where it runs off the branch: Cloud's machine, a worktree, or
-			-- (nil) the project's own checkout.
+			-- Where it runs off the branch: a worktree, or (nil) the project's
+			-- own checkout.
 			local function runs_in(): Icon.Name?
-				if on_cloud(props.device, props.devices) then
-					return "cloud"
-				end
 				local chosen = chosen_project()
 				if chosen and chosen.plain then
 					return nil
@@ -2526,8 +2441,7 @@ return ui.component(function(props: Props): Node
 				end,
 			}
 			-- An existing chat's: where it works, said; its panel says so too
-			-- (nothing there to change, as a chat can't move), but for what a
-			-- Cloud chat's machine reaches.
+			-- (nothing there to change, as a chat can't move).
 			local fixed = props.branch_fixed
 			local static_corridor = if fixed then Menu.corridor() else nil
 			local static: Node? = if fixed and static_corridor
@@ -2541,7 +2455,7 @@ return ui.component(function(props: Props): Node
 					end,
 					width = 280,
 					corridor = static_corridor,
-					head = fixed_work_in(static_corridor, fixed, props.on_reach),
+					head = fixed_work_in(static_corridor, fixed),
 					trigger = function(menu: Dropdown.Menu): Node
 						return chip(menu, function(): string
 							local f = fixed()
@@ -2565,13 +2479,10 @@ return ui.component(function(props: Props): Node
 								local f = fixed()
 								return if f and f.name then f.name else locale.s("ds.composer.branch.no_ref")
 							end,
-							-- Where it runs off the branch: Cloud's machine, a
-							-- worktree, or the project's own folder.
+							-- Where it runs off the branch: a worktree, or the
+							-- project's own folder.
 							glyph = function(): Icon.Name?
 								local f = fixed()
-								if f and f.cloud then
-									return "cloud"
-								end
 								return if f and f.worktree then "worktree" else nil
 							end,
 							folded = folded,

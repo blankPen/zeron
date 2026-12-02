@@ -72,7 +72,7 @@ const RELAY_PROBE_INTERVAL_MS: u64 = 30_000;
 /// How often to ask the relay about a device last heard from `quiet_ms` ago.
 /// A device that just went quiet is most likely a starved heartbeat (what the
 /// probe exists to catch), so it's asked every [`RELAY_PROBE_INTERVAL_MS`]; one
-/// gone for hours or days (a closed laptop, a Cloud machine asleep) is
+/// gone for hours or days (a closed laptop) is
 /// genuinely offline, and asking every 30 s, for each such device on the
 /// account, was most of a signed-in engine's idle network work. Its coming
 /// back is heard from its own heartbeat and boot stamp, not from this probe.
@@ -177,14 +177,9 @@ fn new_projectless_cwd(
     }
 }
 
-/// This device's advertised capabilities: the binary's, plus
-/// `cloud-session` on a Cloud session machine (device lists hide those and
-/// show the account's one Cloud device instead).
+/// This device's advertised capabilities: the binary's.
 fn device_capabilities() -> Vec<String> {
     let mut capabilities = zeron_proto::capabilities::current();
-    if crate::runner::session().is_some() {
-        capabilities.push(zeron_proto::CLOUD_SESSION_CAPABILITY.to_string());
-    }
     if crate::doc_host::relay_layer_enabled() {
         capabilities.push(zeron_proto::relay_gen::CHAT_RELAY_CAPABILITY.to_string());
     }
@@ -665,8 +660,8 @@ impl WorkspaceHost {
     /// park the relay. Un-park is presence-driven: heartbeats resume → the
     /// verdict flips and the peer-alive hook clears any dial cooldown.
     /// A deleted device row is positive evidence too: nothing answers there
-    /// (a deleted Cloud session's machine was still dialed every few seconds
-    /// by everything that targets its chat).
+    /// (a deleted machine was still dialed every few seconds by everything
+    /// that targets its chat).
     pub fn peer_liveness(&self, device_id: &str) -> zeron_rpc::PeerLiveness {
         use zeron_rpc::PeerLiveness::{Dark, Live, Unknown};
         if device_id == self.inner.config.device_id {
@@ -784,12 +779,12 @@ impl WorkspaceHost {
     }
 
     /// The edge this workspace syncs through (`None` = local/offline profile)
-    /// — also where account-scoped HTTP calls (Cloud, vault) go.
+    /// — also where account-scoped HTTP calls go.
     pub fn edge(&self) -> Option<&EdgeConfig> {
         self.inner.config.edge.as_ref()
     }
 
-    /// The workspace org (`ws3/{orgId}/…` rooms, `/cloud/{orgId}` routes).
+    /// The workspace org (`ws3/{orgId}/…` rooms).
     pub fn org_id(&self) -> &str {
         &self.inner.config.org_id
     }
@@ -840,18 +835,6 @@ impl WorkspaceHost {
 
     pub fn read_sessions(&self) -> Result<Vec<Session>, EngineError> {
         Ok(self.read(|doc| doc.read_sessions())?)
-    }
-
-    /// How the person runs `harness` on Cloud (Settings → Providers, Cloud):
-    /// the account's choices, which every Cloud machine follows.
-    pub fn cloud_agent_choices(&self, harness: HarnessId) -> zeron_doc::CloudAgentChoices {
-        self.read(|doc| doc.cloud_agent_choices(harness.as_str()))
-    }
-
-    /// Make one of `harness`'s choices on Cloud, for every Cloud machine (a
-    /// person's device's to make: the room refuses a Cloud runner's).
-    pub fn set_cloud_agent_choice(&self, harness: HarnessId, choice: zeron_doc::CloudAgentChoice, on: bool) {
-        self.mutate(|doc| doc.set_cloud_agent_choice(harness.as_str(), choice, on));
     }
 
     pub fn change_sidebar_pin(
@@ -1174,10 +1157,10 @@ impl WorkspaceHost {
     }
 
     /// [`create_chat_with_parent`](Self::create_chat_with_parent) with an
-    /// explicit host: a chat run on Cloud is hosted by its session device,
-    /// not the device owning the project's folder, nor (for a side chat of a
-    /// Cloud chat with no project) the device that asked. `host: None` keeps
-    /// the project's owner, or the named device.
+    /// explicit host: a chat hosted by another device runs there, not on the
+    /// device owning the project's folder, nor (for a side chat with no
+    /// project) the device that asked. `host: None` keeps the project's owner,
+    /// or the named device.
     #[allow(clippy::too_many_arguments)]
     pub fn create_chat_hosted(
         &self,
@@ -1201,8 +1184,8 @@ impl WorkspaceHost {
             None => None,
         };
         let host_device = match (&space, device_id, host) {
-            // An explicit host always wins: a side chat of a Cloud chat runs
-            // on that machine, never on the computer that asked for it.
+            // An explicit host always wins: a side chat of a chat hosted
+            // elsewhere runs there, never on the computer that asked for it.
             (_, _, Some(host)) => host.to_string(),
             (Some(space), _, None) => space.device_id.clone(),
             (None, Some(device_id), _) => device_id.to_string(),
@@ -1311,54 +1294,6 @@ impl WorkspaceHost {
         Ok(())
     }
 
-    /// A project that lives only on Cloud: owned by the logical Cloud device
-    /// (which has no engine to stamp it), so its GitHub repository is set
-    /// here. Every session in it runs on a Cloud machine cloning that
-    /// repository. Idempotent like [`Self::create_space`]; also a no-op when
-    /// Cloud already has a project for the repository.
-    pub fn create_cloud_space(
-        &self,
-        space_id: &str,
-        device_id: &str,
-        path: &str,
-        name: Option<String>,
-        github_repo: &str,
-    ) -> Result<(), EngineError> {
-        if !device_id.starts_with(zeron_proto::CLOUD_DEVICE_PREFIX) {
-            return Err(EngineError::Other(
-                "Only Cloud projects name their repository.".into(),
-            ));
-        }
-        let spaces = self.read(|doc| doc.read_spaces())?;
-        if spaces.iter().any(|s| {
-            s.id == space_id
-                || (s.device_id == device_id
-                    && (s.path == path
-                        || s.github_repo
-                            .as_deref()
-                            .is_some_and(|repo| repo.eq_ignore_ascii_case(github_repo))))
-        }) {
-            return Ok(());
-        }
-        self.mutate(|doc| {
-            doc.upsert_space(&Space {
-                id: space_id.to_string(),
-                device_id: device_id.to_string(),
-                path: path.to_string(),
-                name,
-                git_detected: true,
-                git_checked_at: Some(Utc::now()),
-                checkout_id: None,
-                // Groups with the clones of the repository on other devices.
-                repository_id: Some(zeron_proto::view::cloud_repository_id(&spaces, github_repo)),
-                github_repo: Some(github_repo.to_string()),
-                icon: None,
-                created_at: Utc::now(),
-            })
-        })?;
-        Ok(())
-    }
-
     pub fn rename_space(&self, space_id: &str, name: Option<&str>) -> Result<bool, EngineError> {
         Ok(self.mutate(|doc| doc.rename_space(space_id, name))?)
     }
@@ -1431,54 +1366,6 @@ impl WorkspaceHost {
         }
     }
 
-    /// Cloud projects of `github_repo` that still carry another identity
-    /// than `repository_id` (a full clone's `commit:<root>`) take it, so they
-    /// group with this device's clone. Cloud projects have no engine of their
-    /// own to stamp them; only ever toward the commit form, so a shallow clone
-    /// elsewhere (remote form) can't flip them back. Returns how many moved.
-    pub fn align_cloud_spaces(
-        &self,
-        github_repo: &str,
-        repository_id: &str,
-    ) -> Result<usize, EngineError> {
-        if !repository_id.starts_with("commit:") || repository_id["commit:".len()..].contains(':') {
-            return Ok(0);
-        }
-        let stale: Vec<Space> = self
-            .read(|doc| doc.read_spaces())?
-            .into_iter()
-            .filter(|s| s.device_id.starts_with(zeron_proto::CLOUD_DEVICE_PREFIX))
-            .filter(|s| {
-                s.github_repo
-                    .as_deref()
-                    .is_some_and(|repo| repo.eq_ignore_ascii_case(github_repo))
-            })
-            .filter(|s| {
-                s.repository_id.as_deref() != Some(repository_id)
-                    && !s
-                        .repository_id
-                        .as_deref()
-                        .is_some_and(|id| id.starts_with("commit:"))
-            })
-            .collect();
-        if stale.is_empty() {
-            return Ok(0);
-        }
-        self.mutate(|doc| {
-            for space in &stale {
-                doc.set_space_git(
-                    &space.id,
-                    space.git_detected,
-                    space.checkout_id.as_deref(),
-                    Some(repository_id),
-                    space.github_repo.as_deref(),
-                    space.git_checked_at.unwrap_or_else(Utc::now),
-                )?;
-            }
-            Ok::<_, zeron_doc::DocError>(true)
-        })?;
-        Ok(stale.len())
-    }
 
     pub fn read_spaces(&self) -> Result<Vec<Space>, EngineError> {
         Ok(self.read(|doc| doc.read_spaces())?)
@@ -1657,8 +1544,9 @@ impl WorkspaceHostInner {
         if registry_synced {
             self.registry_synced_tx.send_if_modified(|synced| !std::mem::replace(synced, true));
         }
-        // Sidebar pins are viewport state. A Cloud device has no viewport, and
-        // the edge refuses its writes to rows it doesn't own: reconciling here
+        // Sidebar pins are viewport state. A device with no viewport of its
+        // own (a Cloud device row) doesn't own the preferences row, and the
+        // edge refuses its writes to rows it doesn't own: reconciling here
         // would rewrite the missing preferences row after every refused push.
         let owns_sidebar = self.config.platform != zeron_proto::CLOUD_PLATFORM;
         let mut published = lock(&self.published);
@@ -2063,7 +1951,7 @@ async fn relay_probe_task(weak: Weak<WorkspaceHostInner>) {
                 continue;
             };
             let seen = lock(&inner.presence_seen);
-            // (Deleted devices aren't listed: a retired Cloud machine is never asked.)
+            // (Deleted devices aren't listed: a retired machine is never asked.)
             probed.retain(|id, _| devices.iter().any(|d| &d.id == id));
             devices
                 .into_iter()

@@ -1,13 +1,13 @@
 -- Setup's ending for this device (onboarding.rs render_done): what was set
--- up, a line each (the look, sync, GitHub when you're signed in, the
--- agents), and the way into Zeron. Not a numbered step, so no dots. With
--- no project yet, the way on is adding one (a project is a folder on one
--- of your devices) and I'll do this later stands beside it; with projects
--- already (synced from another device), it's simply Start using Zeron.
--- Anything skipped says where it waits ("Not yet · Settings → Cloud").
+-- up, a line each (the look, sync, the agents), and the way into Zeron.
+-- Not a numbered step, so no dots. With no project yet, the way on is
+-- adding one (a project is a folder on one of your devices) and I'll do
+-- this later stands beside it; with projects already (synced from another
+-- device), it's simply Start using Zeron. Anything skipped says where it
+-- waits ("Not yet · Settings").
 --
--- Each line keeps its place whatever it says; signed out, GitHub's line
--- isn't there at all, as GitHub isn't a step then.
+-- Each line keeps its place whatever it says; signed out, an account's
+-- lines aren't there at all, as they aren't steps then.
 
 local ds = require("@ds")
 local kit = require("@demos/example_kit")
@@ -30,7 +30,7 @@ end
 return {
 	id = "ex_setup_done",
 	title = "You're all set",
-	about = "The ending of this device's setup: the look, sync, GitHub (signed in only) and the agents, a line each, anything skipped saying where it waits; then Add a project (or I'll do this later), or Start using Zeron when projects came with the account.",
+	about = "The ending of this device's setup: the look, sync and the agents, a line each, anything skipped saying where it waits; then Add a project (or I'll do this later), or Start using Zeron when projects came with the account.",
 	demo = function()
 		local function view(account: string): Node
 			local inside = account == "in"
@@ -42,11 +42,6 @@ return {
 					return if inside then "On" else "Only on this Mac"
 				end),
 			}
-			if inside then
-				table.insert(rows, fact("GitHub", function()
-					return if skipped() then "Not yet · Settings → Cloud" else "Connected"
-				end))
-			end
 			table.insert(rows, fact("Agents", function()
 				return if skipped() then "None yet" else "Claude Code, Codex and Cursor"
 			end))

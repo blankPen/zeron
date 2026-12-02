@@ -252,7 +252,7 @@ end
 
 -- A device's id by the name its group shows (ds.Sidebar groups by name):
 -- the project's own device where it's named so, else the first of yours
--- named so, else one of Cloud's; nil for none (Unknown device).
+-- named so; nil for none (Unknown device).
 local function device_named(name: string, project: string?): string?
 	local now = sessions.now:peek()
 	local own: string? = nil
@@ -261,19 +261,16 @@ local function device_named(name: string, project: string?): string?
 			own = p.device
 		end
 	end
-	local first, cloud = nil :: string?, nil :: string?
+	local first: string? = nil
 	for _, d in now.devices do
 		if d.name == name then
 			if d.id == own then
 				return d.id
-			elseif d.cloud then
-				cloud = cloud or d.id
-			else
-				first = first or d.id
 			end
+			first = first or d.id
 		end
 	end
-	return first or cloud
+	return first
 end
 
 -- The sessions as the sidebar groups them: under each project (in the

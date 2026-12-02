@@ -28,27 +28,15 @@ const CALLS: &[&str] = &[
     "account.remove_photo",
     "account.set_photo",
     "account.set_title",
-    "account.card",
     "account.check_username",
-    "account.choose_org",
     "account.claim_username",
-    "account.create_org",
-    "account.invite",
     "account.onboarded",
     "account.onboarding",
-    "account.orgs",
     "account.sign_in",
     "account.sign_out",
     "account.username",
     "account.me",
     "account.rename",
-    "account.members",
-    "account.invitations",
-    "account.remove_member",
-    "account.set_role",
-    "account.revoke_invite",
-    "account.resend_invite",
-    "account.rename_org",
     "account.keeps_chats_local",
     "account.keep_chats_local",
     "agents.complete",
@@ -160,13 +148,9 @@ fn fetches(name: &str) -> bool {
             name,
             "chat.open"
                 | "chat.catalog"
-                | "account.card"
-                | "account.orgs"
                 | "account.username"
                 | "account.onboarding"
                 | "account.me"
-                | "account.members"
-                | "account.invitations"
                 | "notifications.get"
                 | "settings.engine"
                 | "about.check"
@@ -176,15 +160,10 @@ fn fetches(name: &str) -> bool {
 }
 
 /// What the stubs answer, as JSON (the rest answer nothing): an account
-/// with its username and card.
+/// with its username and the pages it finished.
 const ANSWERS: &[(&str, &str)] = &[
     ("account.username", r#""ada""#),
-    ("account.orgs", "[]"),
     ("account.onboarding", "[]"),
-    (
-        "account.card",
-        r#"{"username":"ada","first_name":"Ada","number":7,"joined_on":"2026-10-30","badges":[],"scene":1,"holo":"aurora","sky":1}"#,
-    ),
 ];
 
 /// What the stubs answer that's made rather than written out: a folder
@@ -287,10 +266,9 @@ fn mount_with(window: &'static str, step: &'static str, log: &Log, inspector: Op
 /// Every node's place and size (its identity left out: a reload builds
 /// new nodes), a line each.
 ///
-/// What moves by the clock is left out: Sign in's wall of cards (`#wall`)
-/// and a member card's art (`#card-art`) drift by `ui.now()` (each reckoned
-/// from when it first stood), and a test's frames run faster than the
-/// clock, so they stand elsewhere after any wait.
+/// What moves by the clock is left out: a spinner turns by `ui.now()`, and a
+/// test's frames run faster than the clock, so it stands elsewhere after any
+/// wait.
 fn boxes(app: &mut TestApp) -> Vec<String> {
     lines(&app.tree()).into_iter().map(|(_, b)| b).collect()
 }
@@ -298,20 +276,8 @@ fn boxes(app: &mut TestApp) -> Vec<String> {
 /// The tree's lines that count, each with its line number in the tree.
 fn lines(tree: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
-    let mut skip: Option<usize> = None;
     for (n, line) in tree.lines().enumerate() {
-        let depth = line.len() - line.trim_start().len();
-        if let Some(d) = skip {
-            if depth > d {
-                continue;
-            }
-            skip = None;
-        }
         let line = line.trim_start();
-        if ["#wall", "#card-art"].iter().any(|id| line.contains(&format!(" {id} ")) || line.ends_with(&format!(" {id}"))) {
-            skip = Some(depth);
-            continue;
-        }
         out.push((
             n,
             match line.find(' ') {
@@ -365,8 +331,8 @@ fn dump(app: &mut TestApp) -> String {
 }
 
 fn reload_holds_still(app: &mut TestApp, log: &Log, window: &str, step: &str, known: &[&str]) {
-    // What moves without a reload (a wall of cards drifting, a spinner):
-    // not the reload's doing, left out.
+    // What moves without a reload (a spinner): not the reload's doing,
+    // left out.
     let rest = boxes(app);
     let mut live = vec![false; rest.len()];
     for (_, n) in LOOKS {
@@ -436,7 +402,7 @@ fn a_reload_keeps_the_project_editor_open() {
 #[test]
 fn a_reload_of_setup_moves_and_fetches_nothing() {
     let mut failed = Vec::new();
-    for step in ["signin", "appearance", "username", "card", "org", "invite", "github", "providers", "done"] {
+    for step in ["signin", "appearance", "username", "providers", "done"] {
         if let Err(e) = std::panic::catch_unwind(|| reload_changes_nothing("onboarding", step)) {
             failed.push(e.downcast_ref::<String>().cloned().unwrap_or_default());
         }

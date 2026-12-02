@@ -1,10 +1,9 @@
--- Setup, right after the account is made and before the card: choosing a
--- username. It's what the card is for: its address (zeron.sh/c/mara) is
--- the username, so there is no card without one, and it's chosen once.
--- The username is the whole screen, as the organization's name is on its
--- step: one field, the address it makes on the line under it (checked a
--- beat after the typing stops: being checked, free, taken, reserved, or
--- not a username yet), and the way on, open only once it's free.
+-- Setup, right after the account is made: choosing a username. It's the
+-- name plugins credit ("Made by @mara"), and it's chosen once. The
+-- username is the whole screen: one field, the address it makes on the
+-- line under it (checked a beat after the typing stops: being checked,
+-- free, taken, reserved, or not a username yet), and the way on, open only
+-- once it's free.
 --
 -- What's typed is taken as it will be kept: lowercased (a username is
 -- the same in any case), a leading @ and the spaces round it dropped. What
@@ -201,7 +200,7 @@ return {
 					body = function()
 						return if failed:get()
 							then `Couldn't save @{handle()}. Nothing was changed.`
-							else "It's your card's address, and it's yours for good."
+							else "It's your address, and it's yours for good."
 					end,
 					tone = function()
 						return if failed:get() then "$zeron.tone.danger.ink" else "$text.secondary"

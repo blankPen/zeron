@@ -15,7 +15,7 @@
 --
 --   editor.open(id, start?, also?)  asks about that project (`also`: other
 --                    projects, by id, given what's saved too: Settings →
---                    Projects' one row for a repository on Cloud's machines)
+--                    Projects' one row for a repository)
 --   editor.Dialog()   the dialog, placed once in the window
 
 local ds = require("@ds")

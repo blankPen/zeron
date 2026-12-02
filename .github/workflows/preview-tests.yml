@@ -2,8 +2,8 @@ name: Preview networking
 
 # Called by ci.yml when edge/ changes. The Rust networking tests run in
 # core-tests (ui-tests.yml, Linux) and macos-native (macos.yml); this keeps the
-# edge coordinator and the credential vault (edge/vault, its own package), in
-# one job: each takes seconds, a runner of its own cost more than the tests.
+# edge coordinator (edge/), in one job: it takes seconds, a runner of its own
+# cost more than the test.
 on:
   workflow_call:
     inputs:
@@ -27,16 +27,8 @@ jobs:
           cache: npm
           cache-dependency-path: |
             edge/package-lock.json
-            edge/vault/package-lock.json
       - name: Coordinator
         working-directory: edge
-        run: |
-          npm ci
-          npm run typecheck
-          npm test
-      - name: Credential vault
-        if: ${{ !cancelled() }}
-        working-directory: edge/vault
         run: |
           npm ci
           npm run typecheck

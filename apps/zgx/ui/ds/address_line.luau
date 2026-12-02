@@ -1,8 +1,8 @@
 -- The line under a name's field: the address the name makes, and at its
 -- end what's known of it (being checked, free, or taken), a glyph and a
 -- word in the ink of the news. The slot keeps one line's height whatever it
--- says, and says nothing for any other `status`. Setup's Name your
--- organization uses it, and the gallery's.
+-- says, and says nothing for any other `status`. A name's field may use it,
+-- as the gallery's does.
 --
 --   AddressLine { prefix = "zeron.sh/", value = function() return slug end, status = function() return "free" end }
 

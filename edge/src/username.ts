@@ -1,14 +1,18 @@
 /**
  * Username rules: 3–20 ASCII letters, digits, `_` or `-`, starting with a
  * letter or digit. Stored and served lowercase, so `Wing` and `wing` are one
- * name and a card has one URL.
+ * name and a person has one handle.
  *
- * Reserved names (`isReservedUsername`) keep routes, staff words and brands a
+ * A name is a handle, not a page: it says who signed a plugin ("Made by
+ * @name") and who a teammate is. It carries no profile, no picture and no
+ * badges.
+ *
+ * Reserved names (`isReservedUsername`) keep route words and staff words a
  * member could pass themselves off as out of circulation for new claims. A
  * plugin's "Made by @name" reads straight from the name, so a name that looks
- * like Zeron, its staff or a vendor's must not be claimable. Operators set
- * names past this check (`POST /admin/usernames/set`).
+ * like the tool, its staff or a vendor's must not be claimable.
  */
+import { skeleton } from "./skeleton";
 
 const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{2,19}$/;
 
@@ -21,23 +25,26 @@ export const foldUsername = (raw: unknown): string | undefined =>
 /** Our routes and words a member could pass off as us. Compared on the
  * skeleton (`skeleton`), so `ad-min` and `adm1n` are `admin`. */
 const RESERVED = new Set([
-  "about", "account", "accounts", "admin", "administrator", "api", "app", "apps", "assets", "auth", "billing", "blob",
-  "blog", "card", "cards", "careers", "chat", "chat2", "chats", "cli", "cloud", "comet", "community", "contact",
-  "dashboard", "dev", "device", "devices", "diff", "docs", "download", "downloads", "edge", "email", "enterprise",
-  "faq", "feedback", "health", "help", "home", "hello", "info", "install", "jobs", "legal", "login", "logout", "mail",
-  "me", "members", "mod", "moderator", "news", "null", "official", "org", "orgs", "owner", "preview", "pricing",
-  "privacy", "profile", "registry", "release", "releases", "root", "runner", "sales", "security", "session",
-  "sessions", "settings", "signin", "signout", "signup", "snapshot", "staff", "staging", "stats", "status", "stripe",
-  "support", "sysadmin", "system", "tail", "team", "terms", "test", "undefined", "user", "username", "usernames",
-  "users", "vault", "webhook", "workos", "workspace", "www",
+  "about", "account", "accounts", "admin", "administrator", "api", "app", "apps", "assets", "auth",
+  "billing", "blog", "card", "cards", "careers", "chat", "chat2", "chats", "cli", "cloud", "comet",
+  "community", "contact", "dashboard", "dev", "device", "devices", "diff", "docs", "download",
+  "downloads", "edge", "email", "enterprise", "faq", "feedback", "health", "help", "home", "hello",
+  "info", "install", "jobs", "legal", "login", "logout", "mail", "me", "members", "mod", "moderator",
+  "news", "null", "official", "org", "orgs", "owner", "preview", "pricing", "privacy", "profile",
+  "registry", "release", "releases", "root", "runner", "sales", "security", "session", "sessions",
+  "settings", "signin", "signout", "signup", "snapshot", "staff", "staging", "stats", "status",
+  "support", "sysadmin", "system", "tail", "team", "terms", "test", "undefined", "user", "username",
+  "usernames", "users", "vault", "webhook", "workos", "workspace", "www",
   // Staff and the roles people trust.
-  "wing", "winglee", "wingleeio", "abuse", "postmaster", "hostmaster", "webmaster", "noreply", "trust", "safety",
-  "verified", "plugins", "plugin", "templates", "template", "marketplace", "store", "bot", "bots",
+  "wing", "winglee", "wingleeio", "abuse", "postmaster", "hostmaster", "webmaster", "noreply", "trust",
+  "safety", "verified", "plugins", "plugin", "templates", "template", "marketplace", "store", "bot",
+  "bots",
   // Vendors whose names an author could borrow.
-  "aws", "meta", "amazon", "netflix", "nvidia", "slack", "discord", "linear", "notion", "vercel", "npm", "docker",
-  "homebrew", "brew", "mozilla", "firefox", "chrome", "safari", "windows", "linux", "ubuntu", "android", "ios", "macos",
-  "xcode", "vscode", "jetbrains", "cursor", "codex", "gemini", "copilot", "chatgpt", "gpt", "grok", "xai", "mistral",
-  "ollama", "huggingface", "twitter", "x", "posthog", "sentry", "railway", "supabase", "paypal", "visa", "mastercard"
+  "aws", "meta", "amazon", "netflix", "nvidia", "slack", "discord", "linear", "notion", "vercel", "npm",
+  "docker", "homebrew", "brew", "mozilla", "firefox", "chrome", "safari", "windows", "linux", "ubuntu",
+  "android", "ios", "macos", "xcode", "vscode", "jetbrains", "cursor", "codex", "gemini", "copilot",
+  "chatgpt", "gpt", "grok", "xai", "mistral", "ollama", "huggingface", "twitter", "x", "posthog",
+  "sentry", "railway", "supabase", "paypal", "visa", "mastercard"
 ]);
 
 /** Taken wherever they appear in a name: `github-team`, `the-openai`, `zeronhq`. */
@@ -57,35 +64,9 @@ const RESERVED_SUFFIX = ["admin", "support", "official", "staff", "security", "v
 
 /** Digits and doubled letters read as letters (`zer0n`, `g00gle`, `rn` as
  * `m`), with `-` and `_` gone: what a name looks like at a glance. */
-export const skeleton = (name: string): string =>
-  name
-    .toLowerCase()
-    .replace(/[-_.\s]/g, "")
-    .replace(/0/g, "o")
-    .replace(/[1|!]/g, "l")
-    .replace(/3/g, "e")
-    .replace(/4/g, "a")
-    .replace(/5/g, "s")
-    .replace(/7/g, "t")
-    .replace(/8/g, "b")
-    .replace(/9/g, "g")
-    .replace(/vv/g, "w")
-    .replace(/rn/g, "m");
-
-/** Every way to read a name: `l` may be `i`, so `1` (folded to `l`) tests as
- * both, and `m` may be a folded `rn`. Brand words are checked against each. */
 const readings = (name: string): string[] => {
   const s = skeleton(name);
   return [...new Set([s, s.replace(/l/g, "i"), s.replace(/m/g, "rn"), s.replace(/l/g, "i").replace(/m/g, "rn")])];
-};
-
-/** A brand or staff word a name (or an org's name) passes itself off as, if
- * any. Shared with the org-name check (`impersonates` in auth-routes.ts). */
-export const impersonatedWord = (name: string): string | undefined => {
-  for (const r of readings(name)) {
-    for (const word of RESERVED_ANYWHERE) if (r.includes(word)) return word;
-  }
-  return undefined;
 };
 
 /** `zeron` and anything that looks like it, staff and brand words stay ours. */

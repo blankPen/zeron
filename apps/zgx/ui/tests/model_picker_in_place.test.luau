@@ -268,8 +268,8 @@ test("while its catalog is on its way, the model holds its shape rather than say
 	app:set_state("chat.catalog", catalog)
 end)
 
--- A chat's model its agent's catalog doesn't list (renamed, retired, or a
--- Cloud agent's list not in yet) keeps its agent: the chip names it beside
+-- A chat's model its agent's catalog doesn't list (renamed or retired)
+-- keeps its agent: the chip names it beside
 -- that agent's mark, and the panel opens on that agent's tab, not the first
 -- agent's (it opened on Claude's, the chip a bare name).
 test("a model its catalog doesn't list keeps its agent's mark and tab", function()

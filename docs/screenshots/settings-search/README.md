@@ -3,8 +3,7 @@
 A field under Back in the Settings sidebar finds any setting on any page. These
 frames are the production Shell drawn offscreen by
 `crates/ui/examples/settings-search-fixture.rs`, with temporary settings and no
-engine or account: Cloud and Billing stay hidden, so their rows are not
-searched here. ⌘F and Enter go through the window's real key dispatch; the
+engine or account. ⌘F and Enter go through the window's real key dispatch; the
 queries are set on the field.
 
 ```bash
@@ -69,8 +68,6 @@ the frosted surface and `ZERON_FIXTURE_SIZE=<w>x<h>` the window size.
 ## Limits
 
 - Static frames say nothing of the glide's smoothness.
-- Cloud and Billing rows are indexed and anchored, but draw only with an
-  account: neither these frames nor the tests reach them.
 - The hits are listbox options marked selected, but the keyboard stays in the
   input, which is not their ancestor, so gpui does not announce the active hit
   to screen readers. The ⌘K palette shares this.

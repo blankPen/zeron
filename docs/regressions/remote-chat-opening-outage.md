@@ -59,7 +59,7 @@ Ten defects were found:
   all.
   Both moments are clock transitions for the open chat and for chats with a
   pending send. `delivery_live` counts as live unless the engine is offline.
-  Host presence is a separate flag, and a sleeping Cloud machine never sets it.
+  Host presence is a separate flag, and a host that is asleep never sets it.
 - Sends: "Queued" uses `send_would_queue`; a syncing chat does not queue. Past
   the 120 s grace, a send on a chat still syncing is not "Not delivered": its
   pushes leave before catch-up (`crates/sync/src/chat_client.rs`, "Pending

@@ -1,12 +1,12 @@
 # Zeron — Architecture
 
-Zeron is a local-first, multi-device controller for coding agents (Claude Code, Codex, Cursor, OpenCode, Devin, Grok, Hermes, fx, Pi, Antigravity, Muse Code). Everything device-side is written in **Rust**, with a **[zgx](https://zgx.zeron.sh)** desktop UI (native Rust host + hot-reloading Luau interface), native **iOS** and **Android** mobile clients sharing a Rust core, and a **TypeScript** Cloudflare Workers + Durable Objects edge for optional multi-device sync and Cloud sandboxes.
+Zeron is a local-first, multi-device controller for coding agents (Claude Code, Codex, Cursor, OpenCode, Devin, Grok, Hermes, fx, Pi, Antigravity, Muse Code). Everything device-side is written in **Rust**, with a **[zgx](https://zgx.zeron.sh)** desktop UI (native Rust host + hot-reloading Luau interface), native **iOS** and **Android** mobile clients sharing a Rust core, and a **TypeScript** Cloudflare Workers + Durable Objects edge for optional multi-device sync.
 
 **Core pillars:**
 - **Local-first with optional CRDT sync:** sessions and workspace metadata are Loro CRDT documents persisted locally in SQLite. When signed in, the same documents sync through Cloudflare Durable Objects; offline local profiles never open online transports.
 - **Rust on devices, TypeScript at the edge:** Durable Objects stay TypeScript (decision + evidence: `docs/research/durable-objects-language.md`). Engines, harnesses, sync, layout/math/visual runtimes, and desktop/mobile cores are Rust.
 - **ZGX desktop app (`apps/zgx`):** the desktop app for macOS (Apple silicon, macOS 13+), Linux, and Windows is built on `zgx` — a GPU-rendered Rust host running a hot-reloading Luau UI (`apps/zgx/ui/`) with first-class templates, signed plugins, and separated themes. (The earlier GPUI frontend in `crates/ui` has been retired.)
-- **Headed or headless:** the desktop app talks to a detached background `zeron-engine` process over localhost IPC; Linux servers and Cloud sandboxes run the same engine headless (`zeron headless`).
+- **Headed or headless:** the desktop app talks to a detached background `zeron-engine` process over localhost IPC; Linux servers run the same engine headless (`zeron headless`).
 
 ## 1. Topology
 
@@ -23,7 +23,6 @@ zgx UI (Rust + Luau) ─ localhost IPC ─ engine A ══ DeviceRoom DO relay �
 - **Desktop UI (`apps/zgx`, packaged as `zeron`):** zgx viewport rendering engine state over local WebSocket IPC (`127.0.0.1`). Does not link the engine. Organized around **spaces** (device + folder pairs, grouped by git repository identity in the sidebar) with multi-pane split chats (up to 6 side-by-side in the default **Zeron v3** template, or single-page in **Zeron v2**), a session companion panel (files, git changes, terminals, browser, previews), customizable templates, signed plugins, and data-only themes.
 - **Mobile clients (`apps/ios`, `apps/android`):** peer devices over the edge DOs built on one shared Rust mobile core (`crates/mobile`, UniFFI). No agent runs on the phone; Rust handles sync, markdown/text layout, virtualization, and terminal emulation while Swift (UIKit) and Kotlin (Jetpack Compose) paint and handle gestures.
 - **Edge (`edge/`):** TypeScript Cloudflare Worker + `ChatRoom` DO (per chat, `chat2` row protocol; legacy `SessionRoom` DO remains deployed only for pre-cutover clients) + `DeviceRoom` DO (per device) + per-user `RegistryRoom` DO + `PreviewRoom` DO + R2 attachments + WorkOS JWKS/OAuth auth (`/auth/*`). No Postgres, Hono server, or WebRTC signaling stack.
-- **Cloud (`docs/design/cloud-device.md`):** a checkout option — a session in any project whose GitHub repository the Zeron GitHub App reaches can run on its own hosted sandbox, with Cloud's own providers — an ordinary headless engine provisioned per session by the edge's `CloudAccount` DO + Workflows behind a provider-neutral sandbox interface, sleeping when idle, authenticated with its own device key (runner tokens scoped to that one session's device), and fed provider credentials by the separate service-binding-only `zeron-vault` Worker (`edge/vault/`, one Durable Object per account serializes refreshes, so parallel sessions never race a refresh token).
 
 ### Headed / headless
 Packaged releases ship the ZGX app binary (`zeron`) alongside the engine helper (`zeron-engine`, built from `apps/zeron`):
@@ -90,7 +89,7 @@ Two persistent doc kinds. When sync is enabled, session docs ride the `chat2` ro
 
 1. **Session doc** (per chat) — the transcript + durable command queue (`crates/doc`): `meta` map, `messages` list (parts as list-of-maps with **LoroText bodies** — the measured 1.03× oplog shape; never LWW value rewrites), `commands` list with ledger rules 1–3 (append-only per-device entries; host-only outcomes; dedupe/TTL/supersede evaluation). Continuation splitting at 256 KB, render-only tool parts (full inputs stay in the host's local run journal), tail/diff sidecars. Constants: `STREAM_COMMIT_MS=120`, `DO_FLUSH_MS=5s`, compaction at 8 MB, retain 30 d, tail 64.
 
-2. **Workspace registry doc** (per profile) — the `registry1` snapshot stores spaces (`id`, `deviceId`, `path`, `name?`, `gitDetected`, `checkoutId`, `repositoryId`), the chats index (`id`, `deviceId`, `title`, `archived`, `cwd`, `branch`, `checkoutId`, `spaceId`, `lastSeenAt`, `lastMessagePreview/At`, `config`), devices, session-status rows, and checkout-diff summary pointers. A space is a device+folder pair in the active profile; the owning device's `SpacesSync` stamps git presence so branch pickers and the diff sidebar can gate without another RPC, plus a repository identity (the trunk's root commit, so renames, transfers, and remote spellings don't split a repository; a shallow or empty history falls back to the normalized origin remote, then a device-scoped common-git-dir hash) that groups clones and worktrees of one repository in the sidebar's project mode. Local scope keeps the registry entirely in its profile store. Synced and development scopes join `/registry/{orgId}/ws`, backed by the private per-user room `reg1/{orgId}/{userId}`; rows are never visible to every member of an organization.
+2. **Workspace registry doc** (per profile) — the `registry1` snapshot stores spaces (`id`, `deviceId`, `path`, `name?`, `gitDetected`, `checkoutId`, `repositoryId`), the chats index (`id`, `deviceId`, `title`, `archived`, `cwd`, `branch`, `checkoutId`, `spaceId`, `lastSeenAt`, `lastMessagePreview/At`, `config`), devices, session-status rows, and checkout-diff summary pointers. A space is a device+folder pair in the active profile; the owning device's `SpacesSync` stamps git presence so branch pickers and the diff sidebar can gate without another RPC, plus a repository identity (the trunk's root commit, so renames, transfers, and remote spellings don't split a repository; a shallow or empty history falls back to the normalized origin remote, then a device-scoped common-git-dir hash) that groups clones and worktrees of one repository in the sidebar's project mode. Local scope keeps the registry entirely in its profile store. Synced and development scopes join `/registry/{orgId}/ws`, backed by the private per-user room `reg1/{orgId}/{userId}`; rows are never visible to another user.
 
    Writer discipline: each device writes its own device and session-status rows, rows for chats it hosts, and git stamps for spaces it owns. Creates, renames, archives, and seen marks are LWW sets accepted from any device. `deleteSpace` tombstones the space and every chat/session row in it in one commit. Presence uses ephemeral room frames rather than durable heartbeat writes.
 
@@ -120,8 +119,6 @@ zeron/
     zeron/                         # `zeron-engine` binary + headless CLI `zeron` binary (no window)
     ios/                           # iOS app (Swift / UIKit, links crates/mobile via UniFFI)
     android/                       # Android app (Kotlin / Jetpack Compose, links crates/mobile via UniFFI)
-    landing/                       # zeron.sh Astro marketing site
-    card-web/                      # member card web viewer
   crates/
     proto/          zeron-proto    # wire types, RPC envelopes, capabilities, pure shared view derivations
     doc/            zeron-doc      # session-doc + workspace-registry schemas, mirror layer, continuations, ledger
@@ -155,7 +152,7 @@ zeron/
     client/         zeron-client   # high-level sync client shared by mobile
     mobile/         zeron-mobile   # UniFFI library for iOS and Android
     mobile-bindgen/ zeron-mobile-bindgen # UniFFI Swift/Kotlin binding generator
-  edge/                            # Cloudflare Worker + Durable Objects + `edge/vault/` (`zeron-vault`)
+  edge/                            # Cloudflare Worker + Durable Objects
   dist/                            # platform icons, Info.plist, entitlements, Windows installer (.iss/.rc), .desktop
   scripts/                         # packaging, CI planner/admission/reuse, smoke rigs, profiling
   docs/                            # design docs, references, performance notes, research records
@@ -208,8 +205,8 @@ TypeScript Cloudflare Worker + Durable Objects + R2:
 - **`ChatRoom` DO** (per chat): `chat2` append-only Loro update log + Range-resumable checkpoints, hibernatable WebSockets, two-level compaction, daily alarm backups to R2, tail/diff sidecar endpoints.
 - **`DeviceRoom` DO** (per device): byte-pipe virtual sockets (`{s,k,to,from}` frames) for relay-forwarded RPCs and terminal fallback, single host socket with supersede, durable wake nudges, sidecar slots.
 - **`RegistryRoom` DO** (per user): private `/registry/{orgId}/ws` → `reg1/{orgId}/{userId}` row sync and ephemeral device presence.
-- **`PreviewRoom` DO** and **Cloud (`CloudAccount` DO + Workflows + `edge/vault/` `zeron-vault`):** preview tunnelling and hosted per-session Cloud sandboxes with serialized credential refresh.
-- **Auth & profile (`/auth/*`, R2):** WorkOS JWKS verification, OAuth code exchange/refresh, organizations, member cards, and avatars.
+- **`PreviewRoom` DO:** preview tunnelling.
+- **Auth & profile (`/auth/*`, R2):** WorkOS JWKS verification, OAuth code exchange/refresh, organizations, usernames (a handle, not a page) and avatars.
 - **Hibernation hygiene:** no idle timers (flush timer only while dirty) and WebSocket auto-response ping/pong.
 
 ## 8. Deliberate design decisions

@@ -1,21 +1,20 @@
 //! Zeron's account, for the scripts: the engine's session (src/engine),
 //! signed into through the system browser (the hosted sign-in, which makes
 //! an account or signs into one), and the calls setup makes as it (a
-//! username, a card, the organizations it belongs to).
+//! username, and the onboarding pages finished).
 //!
 //! The engine owns the session, as it does for the shipping app: it builds
 //! the sign-in, catches the browser's return on its loopback, keeps the
 //! session (`session.json` in its data dir) and refreshes it. Everything
-//! that works as the account — sync, the agents' Cloud logins, GitHub — is
-//! the engine's, so this app holds no session of its own: one sign-in, one
-//! account, one organization. Here:
+//! that works as the account — sync and the agents' logins — is the
+//! engine's, so this app holds no session of its own: one sign-in, one
+//! account. Here:
 //!   - `account` follows the engine's `AuthStatus`;
 //!   - signing in asks the engine for the sign-in page (`SignIn`, opening on
 //!     making an account or on signing in), opens it, and waits for the
 //!     engine's session to arrive; signing out is the engine's `SignOut`;
-//!   - choosing an organization scopes the engine's session (`SelectOrg`);
-//!   - the edge calls the engine doesn't make (username, card, onboarding,
-//!     invites) carry the engine's bearer (`AccessToken`, local IPC only),
+//!   - the edge calls the engine doesn't make (username, onboarding) carry
+//!     the engine's bearer (`AccessToken`, local IPC only),
 //!     kept until it nears its end. It never reaches scripts: they see the
 //!     account (`ui.shared("account")`) and call what needs it by name
 //!     (`ui.call("account.claim_username", "mara")`).
@@ -49,20 +48,11 @@
 //!   account.sign_out             nil
 //!   account.username             your username, or nil
 //!   account.check_username(name) { available, reason = invalid | reserved | taken }
-//!   account.claim_username(name) your card; taken, reserved, invalid,
+//!   account.claim_username(name) { username }; taken, reserved, invalid,
 //!                                already_claimed, not_ready, rate_limited
-//!   account.card(name)           that card, or nil
-//!   account.orgs                 { { id, organization_id, name, role } }
-//!   account.create_org(name)     { organization_id, existing? }
-//!   account.choose_org(id)       { organization_id }; refused
 //!   account.onboarding           the onboarding pages finished: { id }
 //!   account.onboarded({ id })    records them; every one finished
-//!   account.invite({ organization_id, emails })
-//!                                { sent, failed = { { email, error } } };
-//!                                invalid, refused, rate_limited
-//! Any of them can also reject with offline, signed_out or failed. A card:
-//!   { username, first_name, number, joined_on, badges = { { id, name, icon } },
-//!     scene, holo, sky }
+//! Any of them can also reject with offline, signed_out or failed.
 //!
 //! (A browser that turns the sign-in down ends at the engine's page; the
 //! engine's session never arrives, so it ends `timed_out` or `cancelled`.
@@ -218,7 +208,7 @@ enum Session {
     /// Not heard yet.
     Unknown,
     SignedOut,
-    /// Signed in (`org` once it works in one; none while choosing).
+    /// Signed in (its `org`, when the engine names one).
     SignedIn { user: User, org: Option<String> },
 }
 
@@ -247,12 +237,12 @@ struct Auth {
     /// The engine's `AuthStatus`, on the current connection.
     watch: RefCell<Option<Watch>>,
     started: Cell<bool>,
-    /// What waits for the account to work in an organization (`set_up`).
+    /// What waits for the account to be signed in (`set_up`).
     set_up_waiters: RefCell<Vec<zgx::task::LatestSender<()>>>,
 }
 
 /// What the engine answers a call that needs the workspace while the
-/// account's setup isn't finished (signed in, no organization chosen: the
+/// account's setup isn't finished (the engine still finishing it): the
 /// engine's deferred.rs `SETUP_INCOMPLETE`).
 pub const SETUP_INCOMPLETE: &str = "setup_incomplete";
 
@@ -261,13 +251,12 @@ pub fn setup_incomplete(error: &str) -> bool {
     error.contains(SETUP_INCOMPLETE)
 }
 
-/// Whether the account works in an organization now (`AuthStatus` with an
-/// org): the engine answers workspace calls.
+/// Whether the account is signed in now: the engine answers workspace calls.
 pub fn is_set_up() -> bool {
-    AUTH.with(|a| matches!(&*a.session.borrow(), Session::SignedIn { org: Some(_), .. }))
+    AUTH.with(|a| matches!(&*a.session.borrow(), Session::SignedIn { .. }))
 }
 
-/// Once the account works in an organization: at once if it does.
+/// Once the account is signed in: at once if it is.
 pub async fn set_up() {
     if is_set_up() {
         return;
@@ -365,26 +354,6 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         { let allowed = crate::plugins::preview::refuse("account.claim_username"); async move { allowed?; a.claim_username(text(&name)).await.map_err(String::from) } }
     });
     let a = auth.clone();
-    host.async_action("account.card", move |name| {
-        let a = a.clone();
-        { let allowed = crate::plugins::preview::refuse("account.card"); async move { allowed?; a.card(text(&name)).await.map_err(String::from) } }
-    });
-    let a = auth.clone();
-    host.async_action("account.orgs", move |_| {
-        let a = a.clone();
-        { let allowed = crate::plugins::preview::refuse("account.orgs"); async move { allowed?; a.orgs().await.map_err(String::from) } }
-    });
-    let a = auth.clone();
-    host.async_action("account.create_org", move |name| {
-        let a = a.clone();
-        { let allowed = crate::plugins::preview::refuse("account.create_org"); async move { allowed?; a.create_org(text(&name)).await.map_err(String::from) } }
-    });
-    let a = auth.clone();
-    host.async_action("account.choose_org", move |id| {
-        let a = a.clone();
-        { let allowed = crate::plugins::preview::refuse("account.choose_org"); async move { allowed?; a.choose_org(text(&id)).await.map_err(String::from) } }
-    });
-    let a = auth.clone();
     host.async_action("account.onboarding", move |_| {
         let a = a.clone();
         { let allowed = crate::plugins::preview::refuse("account.onboarding"); async move { allowed?; a.onboarding().await.map_err(String::from) } }
@@ -398,23 +367,13 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         };
         { let allowed = crate::plugins::preview::refuse("account.onboarded"); async move { allowed?; a.onboarded(ids).await.map_err(String::from) } }
     });
-    let a = auth;
-    host.async_action("account.invite", move |args| {
-        let a = a.clone();
-        let id = args.field("organization_id").map(text).unwrap_or_default();
-        let emails: Vec<String> = match args.field("emails") {
-            Some(Value::List(list)) => list.iter().map(text).collect(),
-            _ => Vec::new(),
-        };
-        { let allowed = crate::plugins::preview::refuse("account.invite"); async move { allowed?; a.invite(id, emails).await.map_err(String::from) } }
-    });
 }
 
 /// A call to the edge as the account, for the host's other calls (Settings'
-/// profile and organization, src/settings.rs): its status and body, or the
+/// profile, src/settings.rs): its status and body, or the
 /// outcome word (offline, signed_out, failed).
-/// Who is signed in, and the organization the session works in (none while
-/// choosing one): what a conversation link's workspace is hashed from.
+/// Who is signed in, and the workspace the engine names for the session:
+/// what a conversation link's workspace is hashed from.
 pub(crate) fn signed_in() -> Option<(String, Option<String>)> {
     AUTH.with(|a| match &*a.session.borrow() {
         Session::SignedIn { user, org } => Some((user.id.clone(), org.clone())),
@@ -431,11 +390,6 @@ pub(crate) async fn edge(method: &'static str, path: String, body: Option<Json>)
 pub(crate) async fn edge_bytes(method: &'static str, path: String, bytes: Vec<u8>, content_type: &'static str) -> Result<(u16, Json), Outcome> {
     let auth = AUTH.with(Rc::clone);
     auth.authed_bytes(method, path, bytes, content_type).await
-}
-
-/// `encode`, for the host's other calls' paths.
-pub(crate) fn encode_path(value: &str) -> String {
-    encode(value)
 }
 
 /// Whether the engine keeps a session, without reading it: a launch signed
@@ -495,14 +449,6 @@ impl Auth {
             ("user", user),
             ("failure", self.failure.get().map_or(Value::Nil, Value::from)),
             ("env", Value::from(self.endpoint.name)),
-            // The organization the session works in (Settings' own).
-            (
-                "organization_id",
-                match &*session {
-                    Session::SignedIn { org: Some(org), .. } => Value::from(org.as_str()),
-                    _ => Value::Nil,
-                },
-            ),
         ])
     }
 
@@ -544,16 +490,14 @@ impl Auth {
         let was_signed_in = self.signed_in();
         let changed = *self.session.borrow() != session;
         if changed {
-            // A new session or organization: its bearer is another.
+            // A new session: its bearer is another.
             self.access.borrow_mut().take();
             crate::errors::set_bearer(None);
         }
         let now_signed_in = matches!(session, Session::SignedIn { .. });
-        let now_set_up = matches!(session, Session::SignedIn { org: Some(_), .. });
         *self.session.borrow_mut() = session;
-        // Setup finished (an organization chosen): what waited for it asks
-        // again (`after_setup`).
-        if now_set_up {
+        // Signed in: what waited for it asks again (`after_setup`).
+        if now_signed_in {
             for waiter in std::mem::take(&mut *self.set_up_waiters.borrow_mut()) {
                 waiter.send(());
             }
@@ -813,7 +757,10 @@ impl Auth {
     async fn claim_username(&self, name: String) -> Result<Value, Outcome> {
         let body = json!({ "username": name });
         match self.authed("POST", "/username".into(), Some(body)).await? {
-            (200, card) => Ok(card_value(&card)),
+            (200, body) => Ok(Value::record([(
+                "username",
+                body["username"].as_str().map_or(Value::Nil, Value::from),
+            )])),
             (status, body) => Err(match (status, body["error"].as_str()) {
                 (400, _) => "invalid",
                 (403, Some("reserved_username")) => "reserved",
@@ -826,136 +773,11 @@ impl Auth {
         }
     }
 
-    /// The organizations the account is in (the edge's `GET /auth/orgs`):
-    /// `{ id, organization_id, name, role }` each (`role` "admin" for the
-    /// account's own).
-    async fn orgs(&self) -> Result<Value, Outcome> {
-        match self.authed("GET", "/auth/orgs".into(), None).await? {
-            (200, body) => {
-                let orgs: Vec<Value> = body["orgs"]
-                    .as_array()
-                    .map(|orgs| {
-                        orgs.iter()
-                            .map(|o| {
-                                let str = |key: &str| o[key].as_str().map_or(Value::Nil, Value::from);
-                                // (A slug, or WorkOS's `{ slug }`.)
-                                let role = o["role"].as_str().or_else(|| o["role"]["slug"].as_str());
-                                Value::record([
-                                    ("id", str("id")),
-                                    ("organization_id", str("organizationId")),
-                                    ("name", str("name")),
-                                    ("role", role.map_or(Value::Nil, Value::from)),
-                                ])
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                Ok(Value::List(orgs.into()))
-            }
-            _ => Err("failed"),
-        }
-    }
 
-    /// A new organization, the account its first (admin) member: its
-    /// `organization_id`. An account makes one organization of its own: one
-    /// that already has it is answered with that one (`existing`), to work
-    /// in, not an error. Working in it is `choose_org`'s.
-    async fn create_org(&self, name: String) -> Result<Value, Outcome> {
-        let body = json!({ "name": name });
-        match self.authed("POST", "/auth/orgs".into(), Some(body)).await? {
-            (200, body) => Ok(Value::record([(
-                "organization_id",
-                body["organizationId"].as_str().map_or(Value::Nil, Value::from),
-            )])),
-            (409, body) if body["error"].as_str() == Some("org_exists") => match body["organizationId"].as_str() {
-                Some(id) => Ok(Value::record([
-                    ("organization_id", Value::from(id)),
-                    ("existing", Value::Bool(true)),
-                ])),
-                None => Err("failed"),
-            },
-            (400, _) => Err("invalid"),
-            (429, _) => Err("rate_limited"),
-            _ => Err("failed"),
-        }
-    }
-
-    /// Works in organization `id` from now on: the engine's session scoped
-    /// to it (`SelectOrg`), so its sync, Cloud and GitHub are that
-    /// organization's. Refused or failed, the session stays as it was.
-    async fn choose_org(&self, id: String) -> Result<Value, Outcome> {
-        match engine::get()
-            .call("SelectOrg", json!({ "organizationId": id }))
-            .await
-        {
-            Ok(_) => {
-                self.access.borrow_mut().take();
-                Ok(Value::record([("organization_id", Value::from(id.as_str()))]))
-            }
-            Err(error) => {
-                let lower = error.to_ascii_lowercase();
-                if lower.contains("could not switch") || lower.contains("no longer be a member") {
-                    Err("refused")
-                } else {
-                    Err(engine::outcome(&error))
-                }
-            }
-        }
-    }
-
-    /// Invites `emails` to organization `id` as members (the edge's
-    /// `POST /auth/orgs/{id}/invitations`; WorkOS sends the emails):
-    /// `{ sent = { email }, failed = { { email, error } } }`, an address's
-    /// error invalid, exists or failed. Only its admins can.
-    async fn invite(&self, id: String, emails: Vec<String>) -> Result<Value, Outcome> {
-        let body = json!({ "emails": emails });
-        match self.authed("POST", format!("/auth/orgs/{}/invitations", encode(&id)), Some(body)).await? {
-            (200, body) => {
-                let sent: Vec<Value> = body["sent"]
-                    .as_array()
-                    .map(|l| l.iter().filter_map(|e| e.as_str()).map(Value::from).collect())
-                    .unwrap_or_default();
-                let failed: Vec<Value> = body["failed"]
-                    .as_array()
-                    .map(|l| {
-                        l.iter()
-                            .map(|f| {
-                                let str = |key: &str| f[key].as_str().map_or(Value::Nil, Value::from);
-                                Value::record([("email", str("email")), ("error", str("error"))])
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                Ok(Value::record([
-                    ("sent", Value::List(sent.into())),
-                    ("failed", Value::List(failed.into())),
-                ]))
-            }
-            (400, _) => Err("invalid"),
-            (403, _) => Err("refused"),
-            (429, _) => Err("rate_limited"),
-            _ => Err("failed"),
-        }
-    }
-
-    /// Anyone's card: public, no account needed.
-    async fn card(&self, name: String) -> Result<Value, Outcome> {
-        let url = format!("{}/cards/{}", self.endpoint.edge, encode(&name));
-        match off_thread(move || request("GET", &url, None, None))
-            .await
-            .unwrap_or(Http::Offline)
-        {
-            Http::Ok(card) => Ok(card_value(&card)),
-            Http::Status(404, _) => Ok(Value::Nil),
-            Http::Status(..) => Err("failed"),
-            Http::Offline => Err("offline"),
-        }
-    }
 }
 
-/// The engine's `AuthStatus` (`{state: signedOut | needsOrganization |
-/// signedIn, user?, orgId?}`) as a session. Choosing an organization counts
-/// as signed in: setup's next page is where one is chosen.
+/// The engine's `AuthStatus` (`{state, user?, orgId?}`) as a session. An
+/// account the engine is still finishing setup for counts as signed in.
 fn session_from(item: &Json) -> Session {
     let user = || {
         let u = &item["user"];
@@ -979,37 +801,6 @@ fn session_from(item: &Json) -> Session {
         },
         _ => Session::SignedOut,
     }
-}
-
-/// A card as scripts take it (the edge's `PublicCard`).
-fn card_value(card: &Json) -> Value {
-    let str = |key: &str| card[key].as_str().map_or(Value::Nil, Value::from);
-    let num = |key: &str| card[key].as_f64().map_or(Value::Nil, Value::from);
-    let badges: Vec<Value> = card["badges"]
-        .as_array()
-        .map(|badges| {
-            badges
-                .iter()
-                .map(|b| {
-                    Value::record([
-                        ("id", b["id"].as_str().map_or(Value::Nil, Value::from)),
-                        ("name", b["name"].as_str().map_or(Value::Nil, Value::from)),
-                        ("icon", b["icon"].as_str().map_or(Value::Nil, Value::from)),
-                    ])
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Value::record([
-        ("username", str("username")),
-        ("first_name", str("firstName")),
-        ("number", num("userNumber")),
-        ("joined_on", str("joinedOn")),
-        ("badges", Value::List(badges.into())),
-        ("scene", num("scene")),
-        ("holo", str("holo")),
-        ("sky", num("sky")),
-    ])
 }
 
 /// Opens a page the engine handed us in the browser. `ZERON_ZGX_PRIVATE_SIGNIN=1`
@@ -1221,15 +1012,15 @@ mod tests {
         assert!(got.is_err_and(|e| setup_incomplete(&e)) && asked.get() == SETUP_RETRIES + 1);
     }
 
-    /// `set_up` resolves once AuthStatus names an organization.
+    /// `set_up` resolves once AuthStatus says someone is signed in.
     #[test]
-    fn set_up_resolves_when_an_organization_is_chosen() {
+    fn set_up_resolves_when_signed_in() {
         let auth = AUTH.with(Rc::clone);
-        auth.heard(session_from(&json!({ "state": "needsOrganization", "user": { "id": "u", "email": "a@b.c" } })));
+        auth.heard(session_from(&json!({ "state": "signedOut" })));
         assert!(!is_set_up());
         let (tell, mut heard) = zgx::task::latest::<()>();
         auth.set_up_waiters.borrow_mut().push(tell);
-        auth.heard(session_from(&json!({ "state": "signedIn", "orgId": "org_1", "user": { "id": "u", "email": "a@b.c" } })));
+        auth.heard(session_from(&json!({ "state": "signedIn", "user": { "id": "u", "email": "a@b.c" } })));
         assert!(is_set_up());
         assert_eq!(block_on(heard.recv()), Some(()));
         assert!(auth.set_up_waiters.borrow().is_empty());
@@ -1247,7 +1038,7 @@ mod tests {
             }
             _ => panic!("signed in"),
         }
-        // Choosing an organization is signed in, with none yet.
+        // The engine still finishing setup is signed in, with no workspace yet.
         assert!(matches!(
             session_from(&json!({ "state": "needsOrganization", "user": user })),
             Session::SignedIn { org: None, .. }

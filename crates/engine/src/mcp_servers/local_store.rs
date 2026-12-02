@@ -20,7 +20,7 @@ use zeron_proto::{
 
 use crate::now_ms;
 use crate::profile::EngineProfile;
-use crate::runner::write_private_atomic;
+use crate::private_file::write_private_atomic;
 
 const STORE_VERSION: u32 = 1;
 /// Refresh a local OAuth access token when it has less than 60s remaining.

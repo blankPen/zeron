@@ -51,7 +51,7 @@ display EXCLUDED. File paths refer to the reference repo.
   (registry, rename, presence dot, copy id), agents (accounts), shortcuts, archived (unarchive).
 
 ### 1.6 Sidebar
-- DeviceSwitcher + "New session" button + session list + UserMenu (name/email/plan, settings, signout).
+- DeviceSwitcher + "New session" button + session list + UserMenu (name/email, settings, signout).
 - Flat or grouped-by-project (persisted); "Show more" per group.
 - Session rows: title, time, status dot (staleness-checked), context menu Rename/Archive/Delete,
   hover-intent prefetch, optimistic pending chats deduped on sync.

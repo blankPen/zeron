@@ -3,7 +3,7 @@
 //!
 //! - A chat it creates never runs with more access than its own: the new
 //!   chat's sandbox and access mode are capped at the creating chat's,
-//!   silently (Zeron's MCP tool says so in its reply). Cloud children too.
+//!   silently (Zeron's MCP tool says so in its reply).
 //! - Of `Mutate`, only what its tools do: create, rename and archive chats.
 //!   Never `setChatConfig` (raising a chat's access) or deleting.
 //! - A run it starts in a chat runs as that chat is set (its harness,
@@ -279,8 +279,8 @@ mod tests {
     }
 
     /// Residual (2): a sandboxed or supervised agent can't make a
-    /// full-access chat, through MCP's createChat or straight at the engine,
-    /// here or on Cloud; it's capped at its own, silently.
+    /// full-access chat, through MCP's createChat or straight at the engine;
+    /// it's capped at its own, silently.
     #[tokio::test]
     async fn an_agents_new_chat_never_has_more_access_than_its_own() {
         let (_temp, core) = core().await;
@@ -299,19 +299,6 @@ mod tests {
         let child = core.workspace.chat("child").unwrap().unwrap().config.unwrap();
         assert_eq!(child.sandbox, zeron_proto::SandboxLevel::ReadOnly);
         assert_eq!(child.access, zeron_proto::AccessMode::Supervised);
-
-        // A Cloud child is capped before it goes anywhere.
-        let gated = with_caller(agent("careful"), async {
-            rpc.agent_gate(
-                methods::MUTATE,
-                json!({"op":"createChat", "chatId":"cloudy", "cloud": true,
-                    "config":{"harness":"codex","sandbox":"danger-full-access"}}),
-            )
-        })
-        .await
-        .unwrap();
-        assert_eq!(gated["config"]["sandbox"], "read-only");
-        assert_eq!(gated["config"]["access"], "supervised");
 
         // An agent whose chat isn't known here gets the least, not the most.
         let gated = with_caller(agent("nowhere"), async {

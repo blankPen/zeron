@@ -2,7 +2,7 @@
 -- where Continue and Back go from every step, and the dots, for each kind
 -- of account. Continue and Back go through every step in order; only a
 -- run's start passes over pages finished before it. Never back to claiming
--- a username, naming the organization, or (signed in) Sign in. The cases
+-- a username, or (signed in) Sign in. The cases
 -- are in ui/onboarding_order.luau, mounted (the modules need `ui`, which only
 -- a mounted app has). Run with `zgx test ui onboarding`. Nothing here
 -- reaches Zeron: its calls fail in a test, and what it would answer is set

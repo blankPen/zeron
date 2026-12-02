@@ -1,6 +1,6 @@
 -- Setup's way on keeps its words as its choices change: another choice
--- arriving (an invitation accepted, its organization joining) leaves the
--- words already there the same nodes, and the pill as wide as its widest.
+-- arriving leaves the words already there the same nodes, and the pill as
+-- wide as its widest.
 -- (The stack was built again whenever any choice changed.) On the pill in
 -- ui/forward_fixture.luau.
 

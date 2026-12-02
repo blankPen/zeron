@@ -26,7 +26,7 @@ local accent = ui.state("ex_ap_accent", "default")
 -- What shows through Frosted: a desktop under the window, blurred as the
 -- glass blurs it (the menus' glass, far past legibility), its edges past
 -- the window's so the blur doesn't fade at them.
-local DESKTOP = "assets/cards/violet-dusk/sky.webp"
+local DESKTOP = "assets/art/plate-1-night.jpg"
 local DESKTOP_BLUR = 48
 local BLEED = 96
 

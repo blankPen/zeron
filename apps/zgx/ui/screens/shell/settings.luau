@@ -129,7 +129,7 @@ M.add {
 	title = "Archived",
 	icon = "archive-minimalistic",
 	-- (Under a heading of its own, last: Zeron keeps it in its last run of
-	-- pages, apart from the account's and the organization's.)
+	-- pages, apart from the account's.)
 	group = "Workspace",
 	view = function(): Node
 		return require("@app/screens/settings/archived").view()
@@ -159,10 +159,7 @@ local TITLE_KEYS: { [string]: { string } } = {
 	mcp = { "MCP", "settings.mcp.title" },
 	devices = { "Devices", "settings.devices.title" },
 	projects = { "Projects", "settings.projects.title" },
-	members = { "Members", "settings.members.title" },
 	profile = { "Account", "settings.profile.title" },
-	cloud = { "Cloud", "settings.cloud.title" },
-	billing = { "Billing", "settings.billing.title" },
 	about = { "About & updates", "settings.about.title" },
 	archived = { "Archived", "settings.archived.title" },
 	plugins = { "Plugins", "plugins.page.title" },
@@ -173,9 +170,7 @@ local GROUP_KEYS: { [string]: string } = {
 	Personal = "settings.shell.group.personal",
 	Browser = "settings.shell.group.browser",
 	Devices = "settings.shell.group.devices",
-	Organization = "settings.shell.group.organization",
 	Workspace = "settings.shell.group.workspace",
-	Cloud = "settings.shell.group.cloud",
 	Customize = "settings.shell.group.customize",
 	Plugins = "settings.shell.group.plugins",
 }

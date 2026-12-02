@@ -200,3 +200,21 @@ export const rowToSeedOp = (row: Row): Op => {
     clocks: { ...row.clocks }
   };
 };
+
+/** The host device of a live row, if it names one. */
+const hostOf = (row: Row | undefined): string | undefined => {
+  if (!row || row.deleted) return undefined;
+  const host = row.fields.deviceId;
+  return typeof host === "string" ? host : undefined;
+};
+
+/** The chat's parent chat id, if it records one. */
+export const parentOf = (row: Row | undefined): string | undefined => {
+  if (!row || row.deleted || row.kind !== "chats") return undefined;
+  const parent = row.fields.parentChatId;
+  return typeof parent === "string" && parent !== "" ? parent : undefined;
+};
+
+/** The chat's host device, for the registry's `/chat-host`. */
+export const chatHost = (row: Row | undefined): string | undefined =>
+  row?.kind === "chats" ? hostOf(row) : undefined;

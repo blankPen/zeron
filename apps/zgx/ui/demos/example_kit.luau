@@ -162,8 +162,8 @@ function M.window(props: { narrow: (() -> boolean)?, fixed: boolean?, [number]: 
 end
 
 -- Each page's glyph says what the page is: a person, tuning
--- dials, a keyboard; Zeron's own widget for Providers; people, a
--- plug, a wallet (Solar Linear, as Zeron's settings use).
+-- dials, a keyboard; Zeron's own widget for Providers, a plug (Solar
+-- Linear, as Zeron's settings use).
 local PAGES: { SettingsTypes.NavItem } = {
 	{ heading = "Personal" },
 	{ value = "profile", label = "Profile", icon = "user-rounded" },
@@ -173,10 +173,7 @@ local PAGES: { SettingsTypes.NavItem } = {
 	-- there), whichever device the page is showing.
 	{ heading = "Devices" },
 	{ value = "providers", label = "Providers", icon = "widget" },
-	{ heading = "Organization" },
-	{ value = "members", label = "Members", icon = "users-group-rounded" },
 	{ value = "plugins", label = "Plugins", icon = "plug-circle" },
-	{ value = "billing", label = "Billing", icon = "wallet" },
 }
 
 -- A settings window: its list of pages down the window's full height, the

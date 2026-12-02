@@ -34,8 +34,7 @@ fn open_work_in() -> TestApp {
                 {"value":"home-laptop","label":"home-laptop"},
                 {"value":"work","label":"work"},
                 {"value":"dev","label":"dev"},
-                {"value":"m1-laptop","label":"m1-laptop"},
-                {"value":"cloud","label":"Cloud","cloud":true}
+                {"value":"m1-laptop","label":"m1-laptop"}
             ]"#,
             )
             .expect("valid devices json"),

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Render the dmg background from the landing page's ascii-hand recipe.
+"""Render the dmg background from the ascii-hand recipe.
 
-Reuses the exact ingredients of apps/landing/public/index.html — the two
-hand density maps, the glyph ramp, the drifting noise field, purple on
-near-black — but frozen at one instant and composed for the 660x400 pt
-drag-to-Applications window (app icon at x=165, Applications at x=495,
-both at y=195).
+Reuses the site's exact ingredients — the two hand density maps, the glyph
+ramp, the drifting noise field, purple on near-black — but frozen at one
+instant and composed for the 660x400 pt drag-to-Applications window (app
+icon at x=165, Applications at x=495, both at y=195).
 
 Outputs dist/macos/dmg-background.png (1x) and dmg-background@2x.png;
 scripts/package-zgx-macos.sh pairs them into a hidpi tiff with tiffutil.
@@ -36,7 +35,7 @@ RAMP = [" ", " ", " ", ".", ":", ">", "~", "×", "*", "#"]
 SCALE = 0.6
 CW, CH, FS = 12 * SCALE, 14 * SCALE, 10 * SCALE
 
-# Frozen instant of the drifting field (t = ms * 0.00022 on the landing).
+# Frozen instant of the drifting field (t = ms * 0.00022 on the site).
 T = 1.35
 
 HAND_DOWN = """70635533333633333633666666306605333200222100100000000000

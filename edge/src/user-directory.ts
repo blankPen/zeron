@@ -23,25 +23,12 @@
  * `GET /admin/users[?format=csv]` and `GET /admin/organizations[?format=csv]`
  * (ADMIN_TOKEN) read the tables back.
  *
- * Badges: an operator defines a badge once (`POST /admin/badges`, id like
- * `cloud-tester`) and grants or revokes it for users
- * (`POST /admin/badges/{grant|revoke}`). A new badge is a new row, not new
- * code. Grants name a user id, not a directory row, so a user can hold a
- * badge before their first webhook lands. Earned badges (earned-badges.ts,
- * V3 BETA) are the exception: code defines them, and the directory grants
- * each from what it stores (when the user first held a name), never by hand.
- * A card shows its badges in the order they were defined, so two cards with
- * the same badges show them alike.
- *
- * Usernames: a member card's URL (card-routes.ts). `usernames` holds every
- * name ever given, lowercase, keyed by name, so a name can't be held twice
- * however claims race. A user's name is the row without `retired_at`; a
- * retired row keeps its name out of circulation, so no one takes over a
- * deleted user's URL. The scene count a card derives from (card.ts) and the
- * time of the claim (`first_claimed_at`) are stored on the user at their
- * first name, not with the name: a rename or a new claim after an operator's
- * clear keeps the card and what the first claim earned. Operators set or clear names at
- * `POST /admin/usernames/{set|clear|face}`.
+ * Usernames: a handle, not a page — it says who signed a plugin ("Made by
+ * @name") and who a teammate is. `usernames` holds every name ever given,
+ * lowercase, keyed by name, so a name can't be held twice however claims
+ * race. A user's name is the row without `retired_at`; a retired row keeps
+ * its name out of circulation, so no one takes over a deleted user's name.
+ * Operators set or clear names at `POST /admin/usernames/{set|clear}`.
  *
  * Org creations: each user creates at most one org (`POST /auth/orgs`).
  * `org_creations` holds one row per user: a claim taken before WorkOS is
@@ -77,19 +64,16 @@
  * not a hotspot.
  */
 import { DurableObject } from "cloudflare:workers";
-import { CARD_SCENES, HOLOS, cardFirstName, deriveCard, type CardFace, type Holo } from "./card";
-import { forgetCard } from "./card-cache";
-import { EARNED_BADGES, V3_BETA, earnsV3Beta, isEarnedBadge } from "./earned-badges";
+import { adminAuthorized } from "./admin-token";
 import type { Env } from "./env";
-import { json, jsonError } from "./http";
-import { adminAuthorized } from "./cloud/billing";
-import { foldUsername } from "./username";
+import { json, jsonError, readJsonBody } from "./http";
 import { deleteUserBlobs } from "./user-images";
+import { foldUsername } from "./username";
 
 export const USER_DIRECTORY_NAME = "users1";
 
-/** The badge a card shows first, ahead of the order badges were defined in. */
-const LEADING_BADGE = "maintainer";
+/** A user id as the directory stores it (WorkOS `user_…`). */
+const USER_ID_RE = /^user_[A-Za-z0-9]{1,64}$/;
 
 /** A new row's user number. Conflict updates never set `user_number`, so a
  * number is taken only on first insert. */
@@ -143,36 +127,15 @@ export interface DirectoryUser {
   readonly joinedAt: string;
   readonly updatedAt: string;
   readonly deletedAt: string | null;
-  /** Null until they claim one, and once it's cleared or they're deleted. */
+  /** Null until they claim one, and once it's retired or they're deleted. */
   readonly username: string | null;
-  /** ISO 8601, when they first held a name (claimed or set); null if never.
-   * Never changes once set: what decides earned badges. */
-  readonly firstClaimedAt: string | null;
-  /** Badges held, oldest grant first. */
-  readonly badges: readonly UserBadge[];
   /** Onboarding pages finished, first finished first. */
   readonly onboardingDone: readonly string[];
   /** The org they created through `POST /auth/orgs`, if any. */
   readonly createdOrgId: string | null;
 }
 
-/** Everything the public can read about a member, in this order. New fields
- * here are public: no email, user id, surname, picture, org, operator note or
- * timestamp, ever (usernames.workerd.test.ts pins the exact set). */
-export interface PublicCard extends CardFace {
-  readonly username: string;
-  /** `cardFirstName`: never a surname or an initial. */
-  readonly firstName: string;
-  readonly userNumber: number;
-  /** `YYYY-MM-DD`, UTC. */
-  readonly joinedOn: string;
-  /** In the order the badges were defined, oldest first: the same order on
-   * every card. */
-  readonly badges: readonly { readonly id: string; readonly name: string; readonly icon: string | null }[];
-}
-
-/** Why a username wasn't given. Only an operator sees `username_retired`
- * apart from `username_taken`. */
+/** Why a username wasn't given. */
 export type UsernameError =
   | "rate_limited"
   | "unknown_user"
@@ -181,27 +144,7 @@ export type UsernameError =
   | "username_taken"
   | "username_retired";
 
-export type UsernameResult = { readonly error?: undefined; readonly card: PublicCard } | { readonly error: UsernameError };
-
-export interface Badge {
-  /** Stable id, e.g. `cloud-tester`. */
-  readonly id: string;
-  readonly name: string;
-  readonly description: string | null;
-  /** Free-form icon name for clients to map; null = their default. */
-  readonly icon: string | null;
-  /** Epoch ms the badge was first defined. */
-  readonly createdAt: number;
-  /** How many users hold it. */
-  readonly holders: number;
-}
-
-export interface UserBadge {
-  readonly id: string;
-  /** Epoch ms. */
-  readonly grantedAt: number;
-  readonly note: string | null;
-}
+export type UsernameResult = { readonly error?: undefined; readonly username: string } | { readonly error: UsernameError };
 
 /** The fields of a WorkOS organization object this directory keeps. */
 export interface WorkOsOrganization {
@@ -342,32 +285,16 @@ export class UserDirectory extends DurableObject<Env> {
     if (!columns.includes("user_number")) this.ctx.storage.sql.exec("ALTER TABLE users ADD COLUMN user_number INTEGER");
     this.ctx.storage.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_by_number ON users (user_number)");
     this.numberUsers();
-    if (!columns.includes("card_scenes")) this.ctx.storage.sql.exec("ALTER TABLE users ADD COLUMN card_scenes INTEGER");
-    // An operator's choice of scene and foil for a card (null: the seed's).
-    if (!columns.includes("card_scene")) this.ctx.storage.sql.exec("ALTER TABLE users ADD COLUMN card_scene INTEGER");
-    if (!columns.includes("card_holo")) this.ctx.storage.sql.exec("ALTER TABLE users ADD COLUMN card_holo TEXT");
     // What they do, and their own photo (Settings → Profile): the edge's,
     // not WorkOS's, which keeps neither.
     if (!columns.includes("title")) this.ctx.storage.sql.exec("ALTER TABLE users ADD COLUMN title TEXT");
     if (!columns.includes("photo_key")) this.ctx.storage.sql.exec("ALTER TABLE users ADD COLUMN photo_key TEXT");
-    // When the user first held a name, epoch ms: set once (`recordName`).
-    if (!columns.includes("first_claimed_at")) this.ctx.storage.sql.exec("ALTER TABLE users ADD COLUMN first_claimed_at INTEGER");
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS usernames (
       username TEXT PRIMARY KEY, user_id TEXT NOT NULL, claimed_at INTEGER NOT NULL, retired_at INTEGER,
       CHECK (length(username) BETWEEN 3 AND 20 AND username GLOB '[a-z0-9]*' AND username NOT GLOB '*[^a-z0-9_-]*'))`);
     this.ctx.storage.sql.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS usernames_live_by_user ON usernames (user_id) WHERE retired_at IS NULL"
     );
-    this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS badges (
-      badge_id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, icon TEXT,
-      created_at INTEGER NOT NULL)`);
-    this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS user_badges (
-      user_id TEXT NOT NULL, badge_id TEXT NOT NULL, granted_at INTEGER NOT NULL, note TEXT,
-      PRIMARY KEY (user_id, badge_id))`);
-    this.ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS user_badges_by_badge ON user_badges (badge_id)");
-    // An earned badge an operator took back from a user: the award skips them.
-    this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS earned_badge_waivers (
-      user_id TEXT NOT NULL, badge_id TEXT NOT NULL, waived_at INTEGER NOT NULL, PRIMARY KEY (user_id, badge_id))`);
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS organizations (
       org_id TEXT PRIMARY KEY, name TEXT, external_id TEXT, domains TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, recorded_at INTEGER NOT NULL)`);
@@ -400,69 +327,6 @@ export class UserDirectory extends DurableObject<Env> {
       org_id TEXT PRIMARY KEY, holder TEXT NOT NULL, expires_at INTEGER NOT NULL)`);
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS invite_quota_day (
       user_id TEXT PRIMARY KEY, window_start INTEGER NOT NULL, sent INTEGER NOT NULL)`);
-    this.backfillEarnedBadges();
-  }
-
-  /**
-   * Define the earned badges, date the first claim of every user named before
-   * claims were dated, and grant each earned badge to every live user who
-   * earned it and doesn't hold it. On every start; a no-op once caught up.
-   *
-   * A user named before `first_claimed_at` existed is dated by their oldest
-   * `usernames` row: renamed and cleared names stay as retired rows with
-   * their `claimed_at`, so that is the first claim. When an operator released
-   * every name they held (the rows are gone, `card_scenes` remains), the
-   * claim is unknown but came before now, so now is its date: before the
-   * cutoff that earns the badge, as the claim did; after it, it doesn't.
-   */
-  private backfillEarnedBadges(): void {
-    this.ctx.storage.transactionSync(() => {
-      for (const b of EARNED_BADGES) {
-        this.ctx.storage.sql.exec(
-          `INSERT INTO badges (badge_id, name, description, icon, created_at) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (badge_id) DO UPDATE SET
-             name = excluded.name, description = excluded.description, icon = excluded.icon`,
-          b.id,
-          b.name,
-          b.description,
-          b.icon,
-          Date.now()
-        );
-      }
-      this.ctx.storage.sql.exec(
-        `UPDATE users SET first_claimed_at = COALESCE((SELECT MIN(n.claimed_at) FROM usernames n WHERE n.user_id = users.user_id), ?)
-         WHERE first_claimed_at IS NULL AND (card_scenes IS NOT NULL OR user_id IN (SELECT user_id FROM usernames))`,
-        Date.now()
-      );
-      const unawarded = this.ctx.storage.sql
-        .exec(
-          `SELECT user_id FROM users u WHERE u.deleted_at IS NULL AND u.first_claimed_at IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM user_badges ub WHERE ub.user_id = u.user_id AND ub.badge_id = ?)
-             AND NOT EXISTS (SELECT 1 FROM earned_badge_waivers w WHERE w.user_id = u.user_id AND w.badge_id = ?)`,
-          V3_BETA.id,
-          V3_BETA.id
-        )
-        .toArray();
-      for (const row of unawarded) this.awardEarnedBadges(row.user_id as string);
-    });
-  }
-
-  /** Grant `userId` what their stored first claim earned, dated by it. A
-   * badge they hold stays as it is. */
-  private awardEarnedBadges(userId: string): void {
-    const [row] = this.ctx.storage.sql.exec("SELECT first_claimed_at, deleted_at FROM users WHERE user_id = ?", userId).toArray();
-    if (!row || row.deleted_at !== null) return;
-    const firstClaimedAt = row.first_claimed_at as number | null;
-    if (!earnsV3Beta(firstClaimedAt)) return;
-    if (this.ctx.storage.sql.exec("SELECT 1 FROM earned_badge_waivers WHERE user_id = ? AND badge_id = ?", userId, V3_BETA.id).toArray().length) {
-      return;
-    }
-    this.ctx.storage.sql.exec(
-      "INSERT OR IGNORE INTO user_badges (user_id, badge_id, granted_at, note) VALUES (?, ?, ?, NULL)",
-      userId,
-      V3_BETA.id,
-      firstClaimedAt
-    );
   }
 
   /** Number every user still without one — the rows recorded before numbers
@@ -477,122 +341,6 @@ export class UserDirectory extends DurableObject<Env> {
         this.ctx.storage.sql.exec("UPDATE users SET user_number = ? WHERE user_id = ?", next++, row.user_id);
       }
     });
-  }
-
-  /** Define a badge, or rename/redescribe one (its id and creation time stay). */
-  defineBadge(badge: { readonly id: string; readonly name: string; readonly description: string | null; readonly icon: string | null }): Badge {
-    this.ctx.storage.sql.exec(
-      `INSERT INTO badges (badge_id, name, description, icon, created_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (badge_id) DO UPDATE SET
-         name = excluded.name, description = excluded.description, icon = excluded.icon`,
-      badge.id,
-      badge.name,
-      badge.description,
-      badge.icon,
-      Date.now()
-    );
-    return this.listBadges().find((b) => b.id === badge.id)!;
-  }
-
-  listBadges(): Badge[] {
-    return [
-      ...this.ctx.storage.sql.exec(
-        `SELECT b.*, (SELECT COUNT(*) FROM user_badges ub WHERE ub.badge_id = b.badge_id) AS holders
-         FROM badges b ORDER BY b.created_at`
-      )
-    ].map((row) => ({
-      id: row.badge_id as string,
-      name: row.name as string,
-      description: row.description as string | null,
-      icon: row.icon as string | null,
-      createdAt: row.created_at as number,
-      holders: row.holders as number
-    }));
-  }
-
-  /** Grant `badgeId` to each user (`"all"` = every live directory user).
-   * Re-granting keeps the first grant. Undefined when the badge isn't defined;
-   * otherwise how many users newly hold it. */
-  grantBadge(badgeId: string, userIds: readonly string[] | "all", note: string | null): number | undefined {
-    if (!this.badgeExists(badgeId)) return undefined;
-    const now = Date.now();
-    if (userIds === "all") {
-      // Counted by RETURNING rows: `rowsWritten` also counts index writes.
-      return [
-        ...this.ctx.storage.sql.exec(
-          `INSERT OR IGNORE INTO user_badges (user_id, badge_id, granted_at, note)
-           SELECT user_id, ?, ?, ? FROM users WHERE deleted_at IS NULL RETURNING user_id`,
-          badgeId,
-          now,
-          note
-        )
-      ].length;
-    }
-    let granted = 0;
-    this.ctx.storage.transactionSync(() => {
-      for (const userId of userIds) {
-        granted += [
-          ...this.ctx.storage.sql.exec(
-            "INSERT OR IGNORE INTO user_badges (user_id, badge_id, granted_at, note) VALUES (?, ?, ?, ?) RETURNING user_id",
-            userId,
-            badgeId,
-            now,
-            note
-          )
-        ].length;
-      }
-    });
-    return granted;
-  }
-
-  /** Take `badgeId` back from each user. Answers how many held it. */
-  revokeBadge(badgeId: string, userIds: readonly string[]): number {
-    let revoked = 0;
-    const earned = isEarnedBadge(badgeId);
-    this.ctx.storage.transactionSync(() => {
-      for (const userId of userIds) {
-        // An earned badge stays taken: the award (and the restart backfill)
-        // skips a waived user, whatever they earned.
-        if (earned) {
-          this.ctx.storage.sql.exec(
-            "INSERT OR IGNORE INTO earned_badge_waivers (user_id, badge_id, waived_at) VALUES (?, ?, ?)",
-            userId,
-            badgeId,
-            Date.now()
-          );
-        }
-        revoked += [
-          ...this.ctx.storage.sql.exec(
-            "DELETE FROM user_badges WHERE user_id = ? AND badge_id = ? RETURNING user_id",
-            userId,
-            badgeId
-          )
-        ].length;
-      }
-    });
-    return revoked;
-  }
-
-  /** Lift an operator's waiver of an earned badge and award it again to each
-   * user who earned it, dated by what earned it. Answers how many now newly
-   * hold it. */
-  restoreEarnedBadge(badgeId: string, userIds: readonly string[]): number {
-    let restored = 0;
-    this.ctx.storage.transactionSync(() => {
-      for (const userId of userIds) {
-        this.ctx.storage.sql.exec("DELETE FROM earned_badge_waivers WHERE user_id = ? AND badge_id = ?", userId, badgeId);
-        const held = () =>
-          this.ctx.storage.sql.exec("SELECT 1 FROM user_badges WHERE user_id = ? AND badge_id = ?", userId, badgeId).toArray().length > 0;
-        if (held()) continue;
-        this.awardEarnedBadges(userId);
-        if (held()) restored += 1;
-      }
-    });
-    return restored;
-  }
-
-  private badgeExists(badgeId: string): boolean {
-    return [...this.ctx.storage.sql.exec("SELECT 1 FROM badges WHERE badge_id = ?", badgeId)].length > 0;
   }
 
   /** Record a user's current profile; stale or post-delete writes are no-ops.
@@ -619,14 +367,11 @@ export class UserDirectory extends DurableObject<Env> {
   }
 
   /** Tombstone a deleted user: keep id, number and joined date, drop the
-   * profile, badges and onboarding, and retire their username. Answers that
-   * name. */
+   * profile and onboarding, and retire their username. Answers that name. */
   remove(user: WorkOsUser, deletedAt: string): string | null {
     const username = this.username(user.id);
     // (Their photo's object goes with the caller: `photoKey` first.)
     this.retireUsername(user.id);
-    this.ctx.storage.sql.exec("DELETE FROM user_badges WHERE user_id = ?", user.id);
-    this.ctx.storage.sql.exec("DELETE FROM earned_badge_waivers WHERE user_id = ?", user.id);
     this.ctx.storage.sql.exec("DELETE FROM onboarding_done WHERE user_id = ?", user.id);
     // Their plugins stop reading as theirs (or anyone's).
     this.ctx.storage.sql.exec("UPDATE plugin_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", Date.now(), user.id);
@@ -653,12 +398,104 @@ export class UserDirectory extends DurableObject<Env> {
     return (row?.photo_key as string | null | undefined) ?? null;
   }
 
-  /** The user's name, or null. */
+  /** The user's live name, or null: they hold none, or it's retired. */
   username(userId: string): string | null {
     const [row] = this.ctx.storage.sql
       .exec("SELECT username FROM usernames WHERE user_id = ? AND retired_at IS NULL", userId)
       .toArray();
-    return (row?.username as string | undefined) ?? null;
+    return (row?.username as string | null | undefined) ?? null;
+  }
+
+  /** Take the user's name out of circulation: it stays retired, so no one
+   * takes it over. */
+  private retireUsername(userId: string): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE usernames SET retired_at = ? WHERE user_id = ? AND retired_at IS NULL",
+      Date.now(),
+      userId
+    );
+  }
+
+  /** Availability checks and claims one user may make a minute. */
+  private overAttemptLimit(userId: string): boolean {
+    const now = Date.now();
+    const seen = this.usernameAttempts.get(userId);
+    if (seen && now - seen.windowStart < 60_000) return ++seen.count > USERNAME_ATTEMPTS_PER_MINUTE;
+    if (this.usernameAttempts.size >= MAX_TRACKED_ATTEMPTS) this.usernameAttempts.clear();
+    this.usernameAttempts.set(userId, { windowStart: now, count: 1 });
+    return false;
+  }
+
+  /** Why this user can't hold a name, if any. */
+  private userRefusal(userId: string): "unknown_user" | "deleted_user" | undefined {
+    const [row] = this.ctx.storage.sql.exec("SELECT deleted_at FROM users WHERE user_id = ?", userId).toArray();
+    if (!row) return "unknown_user";
+    return row.deleted_at === null ? undefined : "deleted_user";
+  }
+
+  /** Whether a name is free; undefined past the attempt limit. A retired name
+   * isn't, and reads no differently from a held one. */
+  checkUsername(userId: string, username: string): boolean | undefined {
+    if (this.overAttemptLimit(userId)) return undefined;
+    return this.ctx.storage.sql.exec("SELECT 1 FROM usernames WHERE username = ?", username).toArray().length === 0;
+  }
+
+  /** A user takes their one name. The same claim again succeeds, so a client
+   * can retry one whose answer it lost. */
+  claimUsername(userId: string, username: string): UsernameResult {
+    if (this.overAttemptLimit(userId)) return { error: "rate_limited" };
+    return this.ctx.storage.transactionSync((): UsernameResult => {
+      const refusal = this.userRefusal(userId);
+      if (refusal) return { error: refusal };
+      const held = this.username(userId);
+      if (held) return held === username ? { username } : { error: "already_claimed" };
+      const taken =
+        this.ctx.storage.sql
+          .exec(
+            "INSERT INTO usernames (username, user_id, claimed_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING username",
+            username,
+            userId,
+            Date.now()
+          )
+          .toArray().length === 0;
+      if (taken) return { error: "username_taken" };
+      return { username };
+    });
+  }
+
+  /** An operator gives a user a name, retiring any they held. A name retired
+   * from this same user comes back to them; one held by or retired from anyone
+   * else stays where it is. */
+  setUsername(userId: string, username: string): UsernameResult {
+    return this.ctx.storage.transactionSync((): UsernameResult => {
+      const refusal = this.userRefusal(userId);
+      if (refusal) return { error: refusal };
+      const [row] = this.ctx.storage.sql
+        .exec("SELECT user_id, retired_at FROM usernames WHERE username = ?", username)
+        .toArray();
+      if (row && row.user_id !== userId) {
+        return { error: row.retired_at === null ? "username_taken" : "username_retired" };
+      }
+      this.retireUsername(userId);
+      this.ctx.storage.sql.exec(
+        `INSERT INTO usernames (username, user_id, claimed_at) VALUES (?, ?, ?)
+         ON CONFLICT (username) DO UPDATE SET retired_at = NULL`,
+        username,
+        userId,
+        Date.now()
+      );
+      return { username };
+    });
+  }
+
+  /** An operator takes a user's name away. It stays retired unless `release`
+   * frees it for someone else. Answers the name, or null if they held none. */
+  clearUsername(userId: string, release: boolean): string | null {
+    const username = this.username(userId);
+    if (!username) return null;
+    if (release) this.ctx.storage.sql.exec("DELETE FROM usernames WHERE username = ?", username);
+    else this.retireUsername(userId);
+    return username;
   }
 
   /** The live profiles (and current usernames) of those of `userIds` the
@@ -710,150 +547,6 @@ export class UserDirectory extends DurableObject<Env> {
       answer = { replaced: (row.photo_key as string | null) ?? null };
     });
     return answer;
-  }
-
-  private retireUsername(userId: string): void {
-    this.ctx.storage.sql.exec("UPDATE usernames SET retired_at = ? WHERE user_id = ? AND retired_at IS NULL", Date.now(), userId);
-  }
-
-  /** Whether `userId` used up their attempts this minute (and count this one). */
-  private overAttemptLimit(userId: string): boolean {
-    const now = Date.now();
-    const seen = this.usernameAttempts.get(userId);
-    if (seen && now - seen.windowStart < 60_000) return ++seen.count > USERNAME_ATTEMPTS_PER_MINUTE;
-    if (this.usernameAttempts.size >= MAX_TRACKED_ATTEMPTS) this.usernameAttempts.clear();
-    this.usernameAttempts.set(userId, { windowStart: now, count: 1 });
-    return false;
-  }
-
-  /** Why this user can't hold a name, if any. */
-  private userRefusal(userId: string): "unknown_user" | "deleted_user" | undefined {
-    const [row] = this.ctx.storage.sql.exec("SELECT deleted_at FROM users WHERE user_id = ?", userId).toArray();
-    if (!row) return "unknown_user";
-    return row.deleted_at === null ? undefined : "deleted_user";
-  }
-
-  /** A user was given a name at `now`: their first name, however it came,
-   * sets the stored scene count and the claim's time, once, and grants what
-   * that claim earned. Later names change neither. */
-  private recordName(userId: string, scenes: number, now: number): void {
-    this.ctx.storage.sql.exec(
-      "UPDATE users SET card_scenes = COALESCE(card_scenes, ?), first_claimed_at = COALESCE(first_claimed_at, ?) WHERE user_id = ?",
-      scenes,
-      now,
-      userId
-    );
-    this.awardEarnedBadges(userId);
-  }
-
-  /** Whether a name is free; undefined past the attempt limit. A retired name
-   * isn't, and reads no differently from a held one. */
-  checkUsername(userId: string, username: string): boolean | undefined {
-    if (this.overAttemptLimit(userId)) return undefined;
-    return this.ctx.storage.sql.exec("SELECT 1 FROM usernames WHERE username = ?", username).toArray().length === 0;
-  }
-
-  /** A user takes their one name, `scenes` being today's count. The same claim
-   * again succeeds, so a client can retry one whose answer it lost. */
-  claimUsername(userId: string, username: string, scenes: number): UsernameResult {
-    if (this.overAttemptLimit(userId)) return { error: "rate_limited" };
-    return this.ctx.storage.transactionSync((): UsernameResult => {
-      const refusal = this.userRefusal(userId);
-      if (refusal) return { error: refusal };
-      const held = this.username(userId);
-      if (held) return held === username ? { card: this.card(username)! } : { error: "already_claimed" };
-      const now = Date.now();
-      const taken =
-        this.ctx.storage.sql
-          .exec(
-            "INSERT INTO usernames (username, user_id, claimed_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING username",
-            username,
-            userId,
-            now
-          )
-          .toArray().length === 0;
-      if (taken) return { error: "username_taken" };
-      this.recordName(userId, scenes, now);
-      return { card: this.card(username)! };
-    });
-  }
-
-  /** An operator gives a user a name, retiring any they held. A name retired
-   * from this same user comes back to them; one held by or retired from anyone
-   * else stays where it is. */
-  setUsername(userId: string, username: string, scenes: number): UsernameResult {
-    return this.ctx.storage.transactionSync((): UsernameResult => {
-      const refusal = this.userRefusal(userId);
-      if (refusal) return { error: refusal };
-      const [row] = this.ctx.storage.sql.exec("SELECT user_id, retired_at FROM usernames WHERE username = ?", username).toArray();
-      if (row && row.user_id !== userId) return { error: row.retired_at === null ? "username_taken" : "username_retired" };
-      this.retireUsername(userId);
-      const now = Date.now();
-      this.ctx.storage.sql.exec(
-        `INSERT INTO usernames (username, user_id, claimed_at) VALUES (?, ?, ?)
-         ON CONFLICT (username) DO UPDATE SET retired_at = NULL`,
-        username,
-        userId,
-        now
-      );
-      this.recordName(userId, scenes, now);
-      return { card: this.card(username)! };
-    });
-  }
-
-  /** An operator picks a card's scene and foil, over what its seed gives
-   * (null puts that one back to the seed's). Answers the user's name, or
-   * undefined if the user isn't a live directory user. */
-  setCardFace(userId: string, scene: number | null, holo: Holo | null): string | null | undefined {
-    if (this.userRefusal(userId)) return undefined;
-    this.ctx.storage.sql.exec("UPDATE users SET card_scene = ?, card_holo = ? WHERE user_id = ?", scene, holo, userId);
-    return this.username(userId);
-  }
-
-  /** An operator takes a user's name away. It stays retired unless `release`
-   * frees it for someone else. Answers the name, or null if they held none. */
-  clearUsername(userId: string, release: boolean): string | null {
-    const username = this.username(userId);
-    if (!username) return null;
-    if (release) this.ctx.storage.sql.exec("DELETE FROM usernames WHERE username = ?", username);
-    else this.retireUsername(userId);
-    return username;
-  }
-
-  /** The public card behind a name; undefined unless a live user holds it. */
-  card(username: string): PublicCard | undefined {
-    const [row] = this.ctx.storage.sql
-      .exec(
-        `SELECT u.user_id, u.user_number, u.first_name, u.created_at, u.card_scenes, u.card_scene, u.card_holo
-         FROM usernames n JOIN users u ON u.user_id = n.user_id
-         WHERE n.username = ? AND n.retired_at IS NULL AND u.deleted_at IS NULL`,
-        username
-      )
-      .toArray();
-    if (!row) return undefined;
-    const badges = this.ctx.storage.sql
-      .exec(
-        `SELECT b.badge_id, b.name, b.icon FROM user_badges ub JOIN badges b ON b.badge_id = ub.badge_id
-         WHERE ub.user_id = ? ORDER BY b.badge_id = ? DESC, b.created_at, b.rowid`,
-        row.user_id,
-        LEADING_BADGE
-      )
-      .toArray();
-    // Field by field, never spread from a row: a new column must not go public.
-    const seeded = deriveCard(row.user_id as string, row.card_scenes as number);
-    const scene = row.card_scene === null ? seeded.scene : (row.card_scene as number);
-    const holo = row.card_holo === null ? seeded.holo : (row.card_holo as Holo);
-    const sky = seeded.sky;
-    return {
-      username,
-      firstName: cardFirstName(row.first_name as string | null, username),
-      userNumber: row.user_number as number,
-      joinedOn: new Date(row.created_at as string).toISOString().slice(0, 10),
-      badges: badges.map((b) => ({ id: b.badge_id as string, name: b.name as string, icon: b.icon as string | null })),
-      scene,
-      holo,
-      sky
-    };
   }
 
   /** Take the user's one org creation before calling WorkOS. */
@@ -1173,13 +866,6 @@ export class UserDirectory extends DurableObject<Env> {
       done.push(row.page_id as string);
       onboarding.set(row.user_id as string, done);
     }
-    const badges = new Map<string, UserBadge[]>();
-    for (const row of this.ctx.storage.sql.exec("SELECT * FROM user_badges ORDER BY granted_at, badge_id")) {
-      const userId = row.user_id as string;
-      const held = badges.get(userId) ?? [];
-      held.push({ id: row.badge_id as string, grantedAt: row.granted_at as number, note: row.note as string | null });
-      badges.set(userId, held);
-    }
     return [
       ...this.ctx.storage.sql.exec(
         `SELECT u.*, n.username, c.org_id AS created_org_id FROM users u
@@ -1202,8 +888,6 @@ export class UserDirectory extends DurableObject<Env> {
         updatedAt: row.updated_at as string,
         deletedAt: row.deleted_at as string | null,
         username: row.username as string | null,
-        firstClaimedAt: row.first_claimed_at === null ? null : new Date(row.first_claimed_at as number).toISOString(),
-        badges: badges.get(row.user_id as string) ?? [],
         onboardingDone: onboarding.get(row.user_id as string) ?? [],
         createdOrgId: row.created_org_id as string | null
       };
@@ -1461,174 +1145,57 @@ const csvResponse = (filename: string, header: string, rows: readonly (readonly 
     }
   });
 
-const BADGE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const USER_ID_RE = /^user_[A-Za-z0-9]{1,64}$/;
-/** One grant/revoke call; `"all"` covers the whole directory in one statement. */
-const MAX_BADGE_USERS = 5000;
-
-const readJson = async (request: Request): Promise<Record<string, unknown> | undefined> => {
-  try {
-    const body: unknown = await request.json();
-    return isObject(body) ? body : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-/** A string of at most `max` chars, null when absent; false when invalid. */
-const optionalText = (value: unknown, max: number): string | null | false =>
-  value === undefined || value === null ? null : typeof value === "string" && value.length <= max ? value || null : false;
-
-const earnedBadgeError = (id: string): Response =>
-  jsonError(409, "earned_badge", `${id} is earned: never defined, nor granted to "all" (earned-badges.ts).`);
-
 /**
- * `/admin/badges`:
- *   GET                                   — every badge with its holder count
- *   POST {id, name, description?, icon?}  — define (or rename) a badge
- *   POST /grant  {badgeId, userIds | "all", note?} — answers {granted}
- *   POST /revoke {badgeId, userIds}       — answers {revoked}
- * An earned badge (earned-badges.ts) can't be defined, and can be granted only
- * to listed users (409 otherwise). Revoking one waives it for those users, so
- * the award never gives it back; granting it lifts the waiver and awards it
- * again only if they earned it, dated by what earned it.
- */
-const handleBadgeRoute = async (
-  request: Request,
-  directory: DurableObjectStub<UserDirectory>,
-  action: string
-): Promise<Response> => {
-  if (action === "") {
-    if (request.method === "GET") return json({ badges: await directory.listBadges() });
-    if (request.method !== "POST") return jsonError(405, "method_not_allowed", "GET or POST only.");
-    const body = await readJson(request);
-    const description = optionalText(body?.description, 500);
-    const icon = optionalText(body?.icon, 64);
-    if (
-      !body ||
-      typeof body.id !== "string" ||
-      !BADGE_ID_RE.test(body.id) ||
-      typeof body.name !== "string" ||
-      !body.name.trim() ||
-      body.name.length > 80 ||
-      description === false ||
-      icon === false
-    ) {
-      return jsonError(400, "bad_request", "Expected {id (a-z, 0-9, -), name, description?, icon?}.");
-    }
-    if (isEarnedBadge(body.id)) return earnedBadgeError(body.id);
-    return json(await directory.defineBadge({ id: body.id, name: body.name.trim(), description, icon }));
-  }
-  if (action !== "grant" && action !== "revoke") return jsonError(404, "not_found", "Not found.");
-  if (request.method !== "POST") return jsonError(405, "method_not_allowed", "POST only.");
-  const body = await readJson(request);
-  const note = optionalText(body?.note, 500);
-  const userIds = body?.userIds;
-  const validIds =
-    Array.isArray(userIds) &&
-    userIds.length > 0 &&
-    userIds.length <= MAX_BADGE_USERS &&
-    userIds.every((id) => typeof id === "string" && USER_ID_RE.test(id));
-  if (
-    !body ||
-    typeof body.badgeId !== "string" ||
-    !BADGE_ID_RE.test(body.badgeId) ||
-    note === false ||
-    !(validIds || (action === "grant" && userIds === "all"))
-  ) {
-    return jsonError(
-      400,
-      "bad_request",
-      `Expected {badgeId, userIds (1–${MAX_BADGE_USERS} user ids${action === "grant" ? ' or "all"' : ""})${action === "grant" ? ", note?" : ""}}.`
-    );
-  }
-  const ids = userIds === "all" ? "all" : [...new Set(userIds as string[])];
-  if (action === "revoke") return json({ revoked: await directory.revokeBadge(body.badgeId, ids as string[]) });
-  if (isEarnedBadge(body.badgeId)) {
-    if (ids === "all") return earnedBadgeError(body.badgeId);
-    return json({ granted: await directory.restoreEarnedBadge(body.badgeId, ids) });
-  }
-  const granted = await directory.grantBadge(body.badgeId, ids, note);
-  if (granted === undefined) return jsonError(404, "unknown_badge", "Define the badge first (POST /admin/badges).");
-  return json({ granted });
-};
-
-/**
- * `/admin/usernames`:
- *   POST /set   {userId, username}  — give or change a name; reserved names are
- *                                     allowed here, retired ones are not
- *   POST /clear {userId, release?}  — answers {cleared}, the name taken away.
- *                                     It stays retired unless `release` frees it.
- *   POST /face  {userId, scene, holo} — an operator's pick of the card's scene
- *                                     (0-based) and foil over the seed's; null
- *                                     puts either back. Answers the card.
+ * `/admin/usernames` (ADMIN_TOKEN):
+ *   POST /set   {userId, username} — give or change a name; reserved names are
+ *                                  allowed here, retired ones are not
+ *   POST /clear {userId, release?} — answers {cleared}, the name taken away.
+ *                                  It stays retired unless `release` frees it.
  */
 const handleUsernameAdminRoute = async (
   request: Request,
   directory: DurableObjectStub<UserDirectory>,
   action: string
 ): Promise<Response> => {
-  if (action !== "set" && action !== "clear" && action !== "face") return jsonError(404, "not_found", "Not found.");
+  if (action !== "set" && action !== "clear") return jsonError(404, "not_found", "Not found.");
   if (request.method !== "POST") return jsonError(405, "method_not_allowed", "POST only.");
-  const body = await readJson(request);
+  const body = (await readJsonBody(request, 4096)) as { userId?: unknown; username?: unknown; release?: unknown } | undefined;
   const userId = body?.userId;
-  if (typeof userId !== "string" || !USER_ID_RE.test(userId)) return jsonError(400, "bad_request", "Expected {userId, …}.");
-  if (action === "face") {
-    const scene: unknown = body?.scene ?? null;
-    const holo: unknown = body?.holo ?? null;
-    if (scene !== null && !(typeof scene === "number" && Number.isInteger(scene) && scene >= 0 && scene < CARD_SCENES))
-      return jsonError(400, "bad_request", `Expected scene: null or 0–${CARD_SCENES - 1}.`);
-    if (holo !== null && !(HOLOS as readonly unknown[]).includes(holo))
-      return jsonError(400, "bad_request", `Expected holo: null or one of ${HOLOS.join(", ")}.`);
-    const username = await directory.setCardFace(userId, scene as number | null, holo as Holo | null);
-    if (username === undefined) return jsonError(404, "unknown_user", "That user isn't in the directory.");
-    if (!username) return json({ username: null });
-    await forgetCard(username);
-    return json(await directory.card(username));
+  if (typeof userId !== "string" || !USER_ID_RE.test(userId)) {
+    return jsonError(400, "bad_request", "Expected {userId, …}.");
   }
   if (action === "clear") {
     const cleared = await directory.clearUsername(userId, body?.release === true);
-    if (cleared) await forgetCard(cleared);
     return json({ cleared });
   }
   const username = foldUsername(body?.username);
   if (!username) return jsonError(400, "bad_request", "Expected {userId, username (3–20 letters, digits, _ or -)}.");
-  const previous = await directory.username(userId);
-  const result = await directory.setUsername(userId, username, CARD_SCENES);
+  const result = await directory.setUsername(userId, username);
   if (result.error === "unknown_user") return jsonError(404, result.error, "That user isn't in the directory.");
   if (result.error) return jsonError(409, result.error, "That username can't go to this user.");
-  await Promise.all([forgetCard(username), previous && forgetCard(previous)]);
-  return json(result.card);
+  return json({ username: result.username });
 };
 
 /**
  * `POST /workos/webhook` (WorkOS-signed, no bearer), `GET /admin/users`,
- * `GET /admin/organizations`, `/admin/badges[/grant|/revoke]` and
- * `/admin/usernames/{set|clear|face}` (ADMIN_TOKEN) — routed BEFORE the bearer gate. Events other than the created, updated and
- * deleted of users, organizations and memberships are acknowledged so WorkOS
- * stops retrying.
+ * `GET /admin/organizations` and `POST /admin/usernames/{set|clear}`
+ * (ADMIN_TOKEN) — routed BEFORE the bearer gate.
+ * Events other than the created, updated and deleted of users, organizations
+ * and memberships are acknowledged so WorkOS stops retrying.
  */
 export const handleUserDirectoryRoute = async (
   request: Request,
   env: Env,
   url: URL
 ): Promise<Response | undefined> => {
-  const badgeAction =
-    url.pathname === "/admin/badges" ? "" : url.pathname.startsWith("/admin/badges/") ? url.pathname.slice(14) : undefined;
   const usernameAction = url.pathname.startsWith("/admin/usernames/") ? url.pathname.slice(17) : undefined;
-  if (
-    url.pathname === "/admin/users" ||
-    url.pathname === "/admin/organizations" ||
-    badgeAction !== undefined ||
-    usernameAction !== undefined
-  ) {
+  if (url.pathname === "/admin/users" || url.pathname === "/admin/organizations" || usernameAction !== undefined) {
     if (!env.ADMIN_TOKEN) return json({ error: "not_found" }, 404);
     if (!(await adminAuthorized(request, env.ADMIN_TOKEN))) {
       return jsonError(401, "unauthenticated", "Admin token required.");
     }
     const directory = userDirectoryStub(env);
     if (!directory) return jsonError(503, "unavailable", "The user directory isn't set up on this server.");
-    if (badgeAction !== undefined) return handleBadgeRoute(request, directory, badgeAction);
     if (usernameAction !== undefined) return handleUsernameAdminRoute(request, directory, usernameAction);
     if (request.method !== "GET") return jsonError(405, "method_not_allowed", "GET only.");
     const csv = url.searchParams.get("format") === "csv";
@@ -1659,7 +1226,7 @@ export const handleUserDirectoryRoute = async (
     if (!csv) return json({ count: users.length, users });
     return csvResponse(
       "zeron-users.csv",
-      "user_number,user_id,email,name,first_name,last_name,profile_picture_url,joined_at,updated_at,deleted_at,badges,username,created_org_id,onboarding_done",
+      "user_number,user_id,email,name,first_name,last_name,profile_picture_url,joined_at,updated_at,deleted_at,username,created_org_id,onboarding_done",
       users.map((u) => [
         String(u.userNumber),
         u.userId,
@@ -1671,7 +1238,6 @@ export const handleUserDirectoryRoute = async (
         u.joinedAt,
         u.updatedAt,
         u.deletedAt,
-        u.badges.map((b) => b.id).join(";") || null,
         u.username,
         u.createdOrgId,
         u.onboardingDone.join(";") || null
@@ -1723,8 +1289,7 @@ export const handleUserDirectoryRoute = async (
         // avatars/{key}.)
         const photoKey = await directory.photoKey(user.id);
         const images = await directory.takeImages(user.id);
-        const username = await directory.remove(user, deletedAt);
-        if (username) await forgetCard(username);
+        await directory.remove(user, deletedAt);
         await deleteUserBlobs(env, user.id, photoKey, images);
       });
     }

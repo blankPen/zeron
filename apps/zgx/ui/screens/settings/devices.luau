@@ -7,8 +7,7 @@
 -- (the engine's `removeDevice`). Not this device (its own Zeron writes it
 -- back as it starts), and not one online now (its Zeron is running, maybe
 -- with sessions working, and they'd drop out from under it): Remove says
--- why instead. Cloud's machines aren't listed (they come and go with their
--- sessions).
+-- why instead.
 --
 -- The list is the engine's (account/sessions `now.devices`), a keyed
 -- `Settings.Each`, so a device coming online, renamed, or arriving changes
@@ -169,8 +168,7 @@ local icon_of = M.icon
 -- choosing one calls `choose` with its id. Built once: its options follow
 -- the devices as they come, go and are renamed, and the choice follows
 -- `shown`.
--- (`extra`: more choices after the computers, each `{ value, label, icon }`:
--- Providers' Cloud, whose accounts every Cloud machine uses.)
+-- (`extra`: more choices after the computers, each `{ value, label, icon }`.)
 function M.picker(shown: () -> string?, choose: (id: string) -> (), extra: (() -> { any })?): Node
 	local function computers(): { sessions.Device }
 		return sessions.computers(sessions.devices:get(), true)

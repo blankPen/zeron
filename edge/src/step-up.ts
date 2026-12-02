@@ -21,7 +21,7 @@
  * Headless devices sign in through the paste-code flow (`/auth/cli/callback`),
  * which is a code exchange too.
  */
-import { b64urlEncode } from "./cloud/crypto";
+import { b64urlEncode } from "./crypto";
 
 /** How long a sign-in's ticket lasts. */
 export const STEP_UP_TTL_MS = 10 * 60_000;

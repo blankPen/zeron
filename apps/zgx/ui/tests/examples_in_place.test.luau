@@ -1,10 +1,9 @@
 -- Gallery examples that change in place as they're used: choosing a colour
 -- scheme keeps the step (and the picker clicked) as it is, its theme
--- following; an invitation answered keeps the organizations above it; a
--- search keeps the rows it still finds. (Each was built again for each
--- change: the scheme rebuilt the window, the picker too; the invitation's
--- answer the list; each letter typed the list.) On the examples in
--- ui/demo_fixture.luau, the one shown named by `test_demo`.
+-- following; a search keeps the rows it still finds. (Each was built again
+-- for each change: the scheme rebuilt the window, the picker too; each
+-- letter typed the list.) On the examples in ui/demo_fixture.luau, the one
+-- shown named by `test_demo`.
 
 -- A node's identity, by its kind and label (or text): `@id`.
 local function node(app: any, kind: string, label: string): string?
@@ -40,36 +39,9 @@ test("a colour scheme chosen keeps the step and its picker", function()
 	expect(app:tree():find('radio "Dark" [^\n]* checked') ~= nil).to_be(true)
 end)
 
-test("an invitation answered keeps the organizations above it", function()
-	local app = mount("demo_fixture.luau")
-	app:resize(1000, 760)
-	app:set_state("test_demo", "orgs")
-	settle(app)
-	local halcyon = node(app, "radio", "Halcyon Labs")
-	local northwind = node(app, "radio", "Northwind Robotics")
-	expect(halcyon).never.to_be_nil()
-	app:click('role:button "Accept"')
-	settle(app)
-	same(app, "radio", "Halcyon Labs", halcyon)
-	same(app, "radio", "Northwind Robotics", northwind)
-	expect(node(app, "radio", "Finch & Co")).never.to_be_nil()
-end)
-
 test("a search keeps the rows it still finds", function()
 	local app = mount("demo_fixture.luau")
 	app:resize(1000, 760)
-	app:set_state("test_demo", "members")
-	settle(app)
-	local theo = node(app, "text", "Theo Lindqvist")
-	expect(theo).never.to_be_nil()
-	app:type('role:textbox "Search"', "t")
-	settle(app)
-	same(app, "text", "Theo Lindqvist", theo)
-	app:type('role:textbox "Search"', "h")
-	settle(app)
-	same(app, "text", "Theo Lindqvist", theo)
-	expect(node(app, "text", "Priya Raman")).to_be_nil()
-
 	app:set_state("test_demo", "plugins")
 	settle(app)
 	local linear = node(app, "text", "Linear")

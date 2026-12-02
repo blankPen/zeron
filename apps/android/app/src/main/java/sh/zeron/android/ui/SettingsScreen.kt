@@ -33,7 +33,6 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -60,8 +59,6 @@ fun SettingsScreen(
     onOpenVoiceSettings: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onOpenProviders: () -> Unit = {},
-    onOpenCloud: () -> Unit = {},
-    onOpenBilling: () -> Unit = {},
 ) {
     val appearance by model.appearance.collectAsState()
     val groupByProject by model.groupByProject.collectAsState()
@@ -105,22 +102,11 @@ fun SettingsScreen(
                 }
             }
         }
-        // Agents and where they run, as the desktop groups them: Providers,
-        // then Cloud and Billing when this account is offered Cloud.
+        // Agents and where they run, as the desktop groups them.
         section("Agents")
         item {
-            val cloud = model.cloud
-            LaunchedEffect(Unit) { cloud.refresh() }
-            val offered = model.cloudOffered
-            val count = if (offered) 3 else 1
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                CloudRow(0, count, "Providers", "Agents and their accounts on each device", leading = { IconTile(ZIcons.Bot) }, onClick = onOpenProviders)
-                if (offered) {
-                    CloudRow(1, count, "Cloud", cloud.problem?.title ?: cloud.githubAccount?.let { "GitHub @$it" } ?: "Connect GitHub", leading = { IconTile(ZIcons.Cloud) }, onClick = onOpenCloud)
-                    val credits = cloud.credits?.let { "${sh.zeron.android.core.CloudStore.credits(it)} credits" }
-                    val plan = cloud.billing?.plan?.let { "${it.name} plan" }
-                    CloudRow(2, count, "Billing", listOfNotNull(plan, credits).joinToString(" · ").ifEmpty { "Plans and credits" }, leading = { IconTile(ZIcons.Wallet) }, onClick = onOpenBilling)
-                }
+                SettingsRow(0, 1, "Providers", "Agents and their accounts on each device", leading = { IconTile(ZIcons.Bot) }, onClick = onOpenProviders)
             }
         }
         section("Appearance")

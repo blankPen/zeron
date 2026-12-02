@@ -10,9 +10,9 @@
 -- before anything is written: an agent waiting meanwhile held some 100 MB),
 -- a launch, a window put back, a draft restored, or anything a plugin,
 -- template, link or agent does. Typing a message takes longer than the
--- agent's start, so it is ready by Enter all the same. And never for a chat that will run on another device, on
--- Cloud, or in a worktree made as it's sent (the composer's `request` is nil
--- then).
+-- agent's start, so it is ready by Enter all the same. And never for a
+-- chat that will run on another device or in a worktree made as it's sent
+-- (the composer's `request` is nil then).
 --
 -- It stops when:
 --   the draft is cleared and left empty for 10 s (the host's `warm_cleared`);
@@ -43,15 +43,15 @@ export type Bind = {
 	owner: () -> string,
 	-- The send as it stands (`store.Request`'s fields: model, effort,
 	-- options, access, plan, cwd, device), read so a change to any is heard;
-	-- nil when it can't warm (an existing chat, on Cloud or another device,
-	-- in a worktree made as it's sent, no agent picked).
+	-- nil when it can't warm (an existing chat, another device, in a worktree
+	-- made as it's sent, no agent picked).
 	request: () -> any?,
 }
 
 export type Warm = {
 	-- The id the new chat is to be made with, taken by its send (nil: none).
 	take: () -> string?,
-	-- Stop it (a send that can't use it: Cloud; a send that failed).
+	-- Stop it (a send that can't use it, or a send that failed).
 	stop: () -> (),
 }
 

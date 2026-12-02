@@ -10,7 +10,7 @@ type Attachment = {
   lastSeen: number;
   budgetAt: number;
   messages: number;
-  /** A Cloud machine: publishes its own services, answers who contacted it. */
+  /** Publishes its own services, answers only who contacted it. */
   publisher?: boolean;
   /** Publisher only: the devices that signaled it (the only ones it may answer). */
   peers?: string[];
@@ -23,8 +23,8 @@ export const PREVIEW_SIGN_IN_HEADER = "x-zeron-preview-sign-in";
 /** Devices one user keeps in the room at once. */
 const DEVICE_LIMIT = 16;
 /** A sign-in's callback rides this room, so it gets in past
- * DEVICE_LIMIT (a user's idle Cloud machines and phones fill it) up to
- * this ceiling, which only bounds the object's resources. */
+ * DEVICE_LIMIT (a user's idle devices and phones fill it) up to this
+ * ceiling, which only bounds the object's resources. */
 const SIGN_IN_DEVICE_LIMIT = 64;
 
 /** Whether a device may join a room holding `connected` sockets. Its own
@@ -128,7 +128,7 @@ export class PreviewRoom {
       // answer, whichever the pairing order asks of it); it never starts a
       // pairing (a user's computer proxies its localhost services).
       if (info.publisher && (signal.kind === "connect" || !(info.peers ?? []).includes(value.to))) {
-        ws.close(1008, "A Cloud machine only answers preview requests");
+        ws.close(1008, "A publisher only answers preview requests");
         return;
       }
       const target = this.sockets().find(peer => this.info(peer).device === value.to);

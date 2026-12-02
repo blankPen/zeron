@@ -9,7 +9,7 @@
 --   ui.column { on_resize = Grid.measure(width),
 --     ui.row { Grid.name(grid, name), table.unpack(Grid.cells(grid, width, cells)), Grid.gap(), trail } }
 --
--- The size lists use it (the deck's alert, ds/composer_dock; Settings → Cloud).
+-- The size lists use it (the deck's alert, ds/composer_dock).
 
 local FadeText = require("@self/fade_text")
 

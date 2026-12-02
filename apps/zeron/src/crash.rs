@@ -104,6 +104,9 @@ fn reporting_disabled() -> bool {
     )
 }
 
+/// Where this crash came from: an engine, or a Cloud machine (a machine the
+/// old installer provisioned — it wrote `runner.json`; nothing writes it now,
+/// so only such a machine's data dir still has one).
 fn detect_engine_source(data_dir: &Path) -> &'static str {
     if data_dir.join("runner.json").is_file() {
         "cloud"
@@ -252,7 +255,8 @@ fn has_spooled_json(crash_dir: &Path) -> bool {
 }
 
 fn resolve_upload_edge_url(data_dir: &Path, default_edge_url: &str) -> String {
-    // Cloud runners store their enrolled edge URL in `runner.json`.
+    // A Cloud machine stores its enrolled edge URL in `runner.json` (written
+    // by the old installer; nothing writes it now).
     if let Ok(raw) = std::fs::read_to_string(data_dir.join("runner.json"))
         && let Ok(parsed) = serde_json::from_str::<Json>(&raw)
         && let Some(url) = parsed

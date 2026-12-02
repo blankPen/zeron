@@ -75,23 +75,24 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 if route == "more" { router.showSettings() }
                 if route == "search" { router.showSearch() }
                 #if DEBUG
-                // Cloud screens straight away (screenshots, tests).
-                if route.hasPrefix("cloud") || route.hasPrefix("providers") || route.hasPrefix("accounts") || route == "billing" || route == "welcome" { self.openCloudRoute(route) }
+                // Providers, accounts and the welcome page straight away
+                // (screenshots, tests).
+                if route.hasPrefix("providers") || route.hasPrefix("accounts") || route == "welcome" { self.openDebugRoute(route) }
                 #endif
             }
         }
     }
 
     /// First run after signing in (or `-onboarding <step>`: appearance, sync,
-    /// github, agents, notifications, done): the steps after logging in, over
-    /// the shell.
+    /// agents, notifications, done): the steps after logging in, over the
+    /// shell.
     @MainActor private func showOnboardingIfNeeded(animated: Bool = true) {
         let args = ProcessInfo.processInfo.arguments
         let forced = args.firstIndex(of: "-onboarding")
         guard app.isSignedIn, forced != nil || OnboardingViewController.shouldShow(for: app) else { return }
-        var step = OnboardingViewController.Step.github
+        var step = OnboardingViewController.Step.agents
         if let i = forced, i + 1 < args.count {
-            step = OnboardingViewController.Step(name: args[i + 1]) ?? .github
+            step = OnboardingViewController.Step(name: args[i + 1]) ?? .agents
         }
         let onboarding = OnboardingViewController(app: app, step: step)
         onboarding.onFinish = { [weak self] startSession in
@@ -104,9 +105,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     #if DEBUG
-    /// `-route cloud` · `cloud:billing` · `cloud:agent:<harness>` · `cloud:repos`
-    /// · `cloud:github` · `billing` · `providers[:cloud|:<device id>]` · `welcome`.
-    @MainActor private func openCloudRoute(_ route: String) {
+    /// `-route providers[:<device id>]` · `accounts:<harness>` · `welcome`.
+    @MainActor private func openDebugRoute(_ route: String) {
         guard let root = window?.rootViewController else { return }
         let parts = route.split(separator: ":").map(String.init)
         if parts.first == "providers" {
@@ -128,26 +128,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             welcome.modalPresentationStyle = .fullScreen
             return root.present(welcome, animated: false)
         }
-        if parts.first == "billing" {
-            return root.present(UINavigationController(rootViewController: BillingViewController(app: app)), animated: false)
-        }
-        let settings = CloudSettingsViewController(app: app)
-        let nav = UINavigationController(rootViewController: settings)
-        switch parts.dropFirst().first {
-        case "billing": nav.pushViewController(BillingViewController(app: app), animated: false)
-        case "agent":
-            if let h = parts.dropFirst(2).first, let agent = CloudStore.agents.first(where: { $0.harness == h }) {
-                nav.pushViewController(AgentAccountsViewController(app: app, target: .cloud(agent)), animated: false)
-            }
-        case "repos":
-            root.present(UINavigationController(rootViewController: CloudRepoPickerViewController(app: app)), animated: false)
-            return
-        case "github":
-            root.present(GitHubConnectViewController.sheet(app: app), animated: false)
-            return
-        default: break
-        }
-        root.present(nav, animated: false)
     }
     #endif
 

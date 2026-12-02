@@ -4,11 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npm run card-assets && npm run admin-assets && wrangler dev --port 27640 --var AUTH_MODE:dev",
-    "card-assets": "node scripts/card-assets.mjs",
-    "admin-assets": "node scripts/admin-assets.mjs",
-    "deploy": "npm run card-assets && npm run admin-assets && wrangler deploy",
-    "build": "npm run card-assets && npm run admin-assets && wrangler deploy --dry-run --outdir dist",
+    "dev": "wrangler dev --port 27640 --var AUTH_MODE:dev",
+    "deploy": "wrangler deploy",
+    "build": "wrangler deploy --dry-run --outdir dist",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:unit && npm run test:workerd",
     "test:unit": "vitest run",
@@ -16,7 +14,6 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
-    "@cloudflare/puppeteer": "^1.4.0",
     "jose": "^6.0.11",
     "loro-crdt": "^1.17.1",
     "loro-protocol": "^0.3.0"

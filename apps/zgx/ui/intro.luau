@@ -194,8 +194,6 @@ local leaving = false
 require("@ds").setup()
 local onboarding = require("@screens/onboarding")
 local onboarding_state = require("@screens/onboarding/state")
--- Sign-in, setup's first screen: where its card stands.
-local signin = require("@screens/onboarding/signin")
 require("@screens/onboarding/actions").appearance(onboarding_state.appearance:peek())
 -- Setup's window: its size (the host's), its corner radius (once it has
 -- opened), and the overlay's size it is centred in.
@@ -207,7 +205,7 @@ local onboarding_radius = ui.shared("onboarding.radius", 0)
 -- a new window for a few frames first: there it's asked for under the
 -- scene, as the way in comes (`prepare`).
 local prepares_hidden = ui.shared("onboarding.prepare_hidden", false):peek() == true
--- When the way in was taken: what the copy's card wall and the window's
+-- When the way in was taken: what the copy and the window's
 -- reckon their drift from (screens/onboarding/signin), so they drift as one.
 local onboarding_epoch = ui.shared("onboarding.epoch", 0)
 local vw, vh = 0, 0
@@ -232,7 +230,7 @@ local decode = require("@ds").decode
 type Rect = { x: number, y: number, w: number, h: number }
 
 -- Where setup's window stands: centred across and a little above the
--- middle, as macOS centres a window; whole points, so the card and the
+-- middle, as macOS centres a window; whole points, so the copy and the
 -- window share their edges.
 local function target(): Rect
 	local w = onboarding_w:peek() :: number
@@ -524,15 +522,15 @@ local function start(w: number, h: number)
 	end)
 end
 
--- Out, as one moment carried into sign-in, built round its card:
+-- Out, as one moment carried into sign-in, built round its window:
 --
 -- A picture of the scene is taken at once, the click's own moment (a
 -- frame's stall, felt as the press, before anything moves), and stands in
 -- for the scenery. It closes onto setup's window through characters, from
 -- the screen's edges in, so the sunrise's light ends at the window's edge.
--- Inside, sign-in decodes out of the same characters from its member card
--- out (the card's sky is drawn in them: the sea's glyphs settle into the
--- card first, and the screen spreads from it). The agents, the words and
+-- Inside, sign-in decodes out of the same characters from its scene out
+-- (the scene's sky is drawn in them: the sea's glyphs settle into the
+-- scene first, and the screen spreads from it). The agents, the words and
 -- the way in, in the picture too, go with it. The screen, now drawn as the window draws it,
 -- fades onto the window (held to the same frame until then: setup's
 -- `onboarding.arrived`), which takes over.
@@ -551,11 +549,9 @@ local function leave()
 	prepare()
 	handing:set(true)
 	local to = target()
-	-- Where the characters open: the middle of what shows of the card
-	-- (it runs past the window's right edge), from the screen's middle.
-	local card = signin.card(to.w)
-	local ox = (card.x + to.w) / 2 - to.w / 2
-	local oy = card.y + card.h / 2 - to.h / 2
+	-- Where the characters open: the window's middle, where sign-in's words
+	-- stand, from the screen's middle.
+	local ox, oy = 0, 0
 	local full = decode.full(ox, oy, to.w, to.h)
 	local function radius(): number
 		local r = onboarding_radius:peek() :: number
@@ -565,8 +561,8 @@ local function leave()
 	local live = scenery:peek()
 	local picture = live and live:snapshot(4096)
 	-- Setup's window shows now, under the scene and its picture (its first
-	-- frame and macOS's opening in this same stall, out of sight), its card
-	-- wall drifting from this moment, as the copy's here does.
+	-- frame and macOS's opening in this same stall, out of sight), holding
+	-- the frame the copy here holds.
 	local epoch = ui.now()
 	onboarding_epoch:set(epoch)
 	ui.invoke("reveal", epoch)

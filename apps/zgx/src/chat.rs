@@ -37,8 +37,7 @@
 //! count to check against; byte lengths), `WatchSessions` and `WatchChats`
 //! (whole lists), `WatchQueue`; runs, interrupts and answers through
 //! `QueueCommand`; config through `Mutate setChatConfig`; uploads through
-//! `UploadChunk` / `UploadCommit` (for a chat on a Cloud machine, staged here
-//! and sent by the engine through the edge's store: `WatchHeldSends`). `ZERON_ZGX_MOCK=1` offers the engine's
+//! `UploadChunk` / `UploadCommit`. `ZERON_ZGX_MOCK=1` offers the engine's
 //! mock agent, for trying a turn without a paid one.
 
 use std::{
@@ -75,9 +74,6 @@ thread_local! {
 /// the agents and their models.
 #[derive(Default)]
 struct Chats {
-    /// The engine's outbox (`WatchHeldSends`): sends waiting for their files
-    /// to reach the edge's store.
-    held: RefCell<Vec<Json>>,
     chats: RefCell<HashMap<String, Json>>,
     chats_heard: Cell<bool>,
     sessions: RefCell<HashMap<String, Json>>,
@@ -90,25 +86,16 @@ struct Chats {
     views: RefCell<Vec<Weak<View>>>,
     /// The engine's live session and chat lists, heard as changes.
     listening: RefCell<Vec<engine::lists::Listening>>,
-    /// The engine's outbox, on the connection there is.
-    held_watch: RefCell<Option<Watch>>,
     /// Chats this window made that the engine's list may not have yet
     /// (`made`): its next list replaces them, or lets them go.
     made_here: RefCell<Vec<String>>,
-    /// New chats on Cloud this window opened before Cloud made them (the
-    /// shipping app's optimistic new chat): shown at once, their first message
-    /// sending, watched once made (`chat.created`).
-    creating: RefCell<HashMap<String, Json>>,
     /// The config each new chat was sent from here with (its agent, model
     /// and effort), until the engine's row records that agent: a chat just
-    /// made has none until its first send's `setChatConfig` lands (on Cloud,
-    /// once its machine is made), or its parent's (a side chat), and is
+    /// made has none until its first send's `setChatConfig` lands, or its
+    /// parent's (a side chat), and is
     /// shown with this meanwhile, never with the Claude Code stand-in a row
     /// without an agent gets, nor the agent it's leaving (`shown_config`).
     starting: RefCell<HashMap<String, Json>>,
-    /// Sends to a chat still being made (its first message not gone yet):
-    /// shown, sending, and sent in order once its first message has gone.
-    after_create: RefCell<HashMap<String, Vec<Value>>>,
     rpc: RefCell<Option<Rpc>>,
     /// What each chat waiting on its person asks: "approval" or
     /// "question", by chat (`chat.asks`, for the sidebar's rows).
@@ -844,15 +831,10 @@ fn keep_known(known: &mut HashMap<String, Remote>, remote: Remote) {
     }
 }
 
-/// Where `device`'s catalog is kept: every Cloud machine's is Cloud's (the
-/// engine answers for them all alike, from Cloud's accounts), so one looked
-/// at for any is every Cloud chat's, from its first frame.
+/// Where `device`'s catalog is kept.
 fn known_key(device: &str) -> &str {
-    if device == CLOUD || zeron_proto::is_cloud_device(device, "") { CLOUD } else { device }
+    device
 }
-
-/// The device the engine answers Cloud's catalog for.
-const CLOUD: &str = "cloud";
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum CatalogState {
@@ -893,12 +875,6 @@ struct Pending {
     retry: Option<Json>,
     /// When it was sent, as its hover strip says.
     at: Option<String>,
-    /// In the engine's outbox: the engine says how it stands, and retries it.
-    held: bool,
-    /// Becomes a queue row when it leaves the outbox, and shows there.
-    row: bool,
-    /// The files the engine delivers for it, for a run sent again.
-    transfers: Vec<Json>,
 }
 
 impl Pending {
@@ -914,9 +890,6 @@ impl Pending {
             ("text", Value::from(words.as_str())),
             ("attachments", carried_value(&self.paths, &quotes, &picks, &comments, &chats)),
             ("waiting", Value::from(self.waiting)),
-            // Still in the engine's outbox, its files uploading: nothing has
-            // gone to its chat yet (a Cloud machine isn't woken for it).
-            ("held", Value::Bool(self.held)),
             // (This device's own copy: its pictures are the files it was
             // sent from, here, which the chat's device never had. The
             // chat's copy, once it comes, is marked `waiting` too until
@@ -1290,68 +1263,6 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
         let on = compact.get().truthy();
         c.compact_shown(on);
     }));
-    // A new chat on Cloud, opened before Cloud has made it (the shipping app
-    // selects a new chat and shows its first message at once): known here as
-    // a chat on Cloud, its first message sending (`req`: the send it will
-    // get, `session` its id). `chat.created` watches it once Cloud has made
-    // it; `chat.create_failed` lets it go.
-    let (c, pick) = (chats.clone(), which.clone());
-    host.action("chat.creating", move |req| {
-        let id = req.field("session").map(text).unwrap_or_default();
-        let message_id = req.field("message_id").map(text).unwrap_or_default();
-        if id.is_empty() || message_id.is_empty() {
-            return;
-        }
-        let mut row = json!({ "id": id, "cloud": true });
-        if let Some(project) = req.field("project").map(text).filter(|p| !p.is_empty()) {
-            row["spaceId"] = Json::from(project);
-        }
-        c.creating.borrow_mut().insert(id.clone(), row.clone());
-        c.made(&id, row);
-        // Its agent and model from the first frame: the composer's pick,
-        // not the stand-in of a row with no config yet.
-        c.starts_with(&id, merged_config(&Json::Null, &req));
-        let view = pick(&req);
-        let mut pending = view.pending.borrow_mut();
-        let prompts = pending.entry(id).or_default();
-        prompts.retain(|p| p.id != message_id);
-        prompts.push(Pending {
-            id: message_id,
-            words: req.field("text").map(text).unwrap_or_default(),
-            paths: local_paths(&req),
-            waiting: "sending",
-            retry: None,
-            at: stamp(now_seconds()),
-            held: false,
-            row: false,
-            transfers: Vec::new(),
-        });
-    });
-    let c = chats.clone();
-    host.action("chat.created", move |id| {
-        let id = text(&id);
-        if c.creating.borrow_mut().remove(&id).is_none() {
-            return;
-        }
-        for view in c.views() {
-            if view.open_id().as_deref() == Some(id.as_str()) {
-                view.subscribe();
-                view.publish_session();
-            }
-        }
-    });
-    let c = chats.clone();
-    host.action("chat.create_failed", move |id| {
-        let id = text(&id);
-        c.creating.borrow_mut().remove(&id);
-        c.starting.borrow_mut().remove(&id);
-        c.after_create.borrow_mut().remove(&id);
-        c.made_here.borrow_mut().retain(|m| *m != id);
-        c.chats.borrow_mut().remove(&id);
-        for view in c.views() {
-            view.pending.borrow_mut().remove(&id);
-        }
-    });
     let c = chats.clone();
     host.action("chat.catalog", move |_| {
         let c = c.clone();
@@ -1369,22 +1280,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
         let v = pick(&req);
         { let allowed = crate::plugins::preview::refuse("chat.send"); async move {
             allowed?;
-            let first = req.field("fresh").is_some_and(Value::truthy);
-            let id = req.field("session").map(text).unwrap_or_default();
             let sent = v.send(req).await;
-            // A new chat's first message gone: what was sent to it meanwhile
-            // goes now, in order.
-            if first {
-                loop {
-                    let next = CHATS.with(|c| c.after_create.borrow_mut().remove(&id)).unwrap_or_default();
-                    if next.is_empty() {
-                        break;
-                    }
-                    for later in next {
-                        let _ = v.send(later).await;
-                    }
-                }
-            }
             sent.map(|_| Value::Nil).map_err(String::from)
         } }
     });
@@ -1439,14 +1335,6 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
     host.async_action("chat.retry", move |args| {
         let v = pick(&args);
         { let allowed = crate::plugins::preview::refuse("chat.retry"); async move { allowed?; v.retry(args).await.map(|_| Value::Nil).map_err(String::from) } }
-    });
-    // A send in this device's outbox (still uploading, or stopped) taken out
-    // for good: `{ id, item, message? }` → whether it was there to take
-    // ("unsupported": an engine from before it can).
-    let pick = which.clone();
-    host.async_action("chat.remove_held", move |args| {
-        let v = pick(&args);
-        { let allowed = crate::plugins::preview::refuse("chat.remove_held"); async move { allowed?; v.remove_held(args).await.map_err(String::from) } }
     });
     let pick = which.clone();
     host.async_action("chat.queue_edit", move |args| {
@@ -1580,20 +1468,12 @@ impl Chats {
                 frame.apply_to_map(&mut chats);
                 // (One made here and still not in the list goes, as it did
                 // when each list replaced them all.)
-                let creating = me.creating.borrow();
-                let mut kept = Vec::new();
                 for id in me.made_here.borrow_mut().drain(..) {
                     let listed = frame.list.as_array().is_some_and(|rows| rows.iter().any(|r| r["id"].as_str() == Some(&id)));
-                    // (One still being made on Cloud stays until the list has it.)
-                    if !listed && let Some(row) = creating.get(&id) {
-                        // (Put back if the list came whole: it replaced them all.)
-                        chats.entry(id.clone()).or_insert_with(|| row.clone());
-                        kept.push(id);
-                    } else if !listed && frame.changes.is_some() {
+                    if !listed && frame.changes.is_some() {
                         chats.remove(&id);
                     }
                 }
-                me.made_here.borrow_mut().extend(kept);
                 // (A row recording the agent it was sent with is what shows.)
                 me.starting
                     .borrow_mut()
@@ -1603,16 +1483,6 @@ impl Chats {
             me.publish_views();
         }));
         *self.listening.borrow_mut() = listening;
-        let weak = Rc::downgrade(self);
-        // (An engine without an outbox ends this at once, and nothing's held.)
-        *self.held_watch.borrow_mut() = Some(rpc.watch("WatchHeldSends", json!({}), move |item| {
-            let Some(me) = weak.upgrade() else { return };
-            let held = item.as_array().cloned().unwrap_or_default();
-            *me.held.borrow_mut() = held.clone();
-            for view in me.views() {
-                view.follow_held(&held);
-            }
-        }));
         *self.rpc.borrow_mut() = Some(rpc.clone());
         self.ask_looks.borrow_mut().clear();
         let me = self.clone();
@@ -2196,16 +2066,10 @@ impl Chats {
     }
 
     /// The other devices' catalogs looked at ahead of time, one at a time so
-    /// launch doesn't feel it, so a chat on one opens with its model known:
-    /// Cloud's first, with its accounts (one catalog and one set of accounts
-    /// for every Cloud chat, answered by this engine without waking any).
+    /// launch doesn't feel it, so a chat on one opens with its model known.
     async fn look_ahead(self: &Rc<Self>) {
         zgx::timer::sleep(LOOK_AHEAD_AFTER).await;
-        let cloud = crate::sessions::uses_cloud().then(|| CLOUD.to_owned());
-        if cloud.is_some() {
-            crate::agents::look_ahead_device(CLOUD);
-        }
-        for device in cloud.into_iter().chain(crate::sessions::other_devices_online()) {
+        for device in crate::sessions::other_devices_online() {
             // (One kept short of an agent's models is looked at again.)
             if self.known_remotes.borrow().get(known_key(&device)).is_some_and(|r| r.ready) {
                 continue;
@@ -2563,12 +2427,7 @@ impl View {
         let chats = CHATS.with(Rc::clone);
         let was_snapshot = self.snapshot.replace(false);
         self.generation.set(self.generation.get() + 1);
-        let next = id.map(|id| {
-            // A chat being made has nothing more to come yet: its rows (its
-            // first message) are all there is.
-            let heard = chats.creating.borrow().contains_key(&id);
-            chats.take_let_go(&id).unwrap_or(Open { id, heard, ..Open::default() })
-        });
+        let next = id.map(|id| chats.take_let_go(&id).unwrap_or(Open { id, ..Open::default() }));
         let has_rows = next.as_ref().is_some_and(|o| o.heard);
         let old = self.open.replace(next);
         if !was_snapshot {
@@ -2582,8 +2441,6 @@ impl View {
         }
         self.draft.set(draft_value("", ""));
         self.subscribe();
-        let held = chats.held.borrow().clone();
-        self.follow_held(&held);
         self.publish_messages();
         self.publish_session();
         // Its finished state seen, as the shipping app marks it: only while
@@ -2644,10 +2501,6 @@ impl View {
             return;
         };
         let Some(id) = self.open_id() else { return };
-        // (Not made yet: nothing to watch until it is, `chat.created`.)
-        if CHATS.with(|c| c.creating.borrow().contains_key(&id)) {
-            return;
-        }
         let generation = self.generation.get();
         let weak = Rc::downgrade(self);
         // (`partPatches`: a long reply's changed parts alone, `apply`'s
@@ -3033,17 +2886,10 @@ impl View {
             let Open { entries, older_todo, built, .. } = open;
             let mut list: Vec<Value> = Vec::with_capacity(entries.len());
             let mut seen = Subagents::default();
-            // The latest prompt and when it was sent (seconds).
-            let mut prompt: Option<(String, f64)> = None;
             for (at, e) in entries.iter_mut().enumerate() {
                 if e.id.is_empty() {
                     list.extend(e.json.as_ref().and_then(|json| message(json, context.model.as_deref())));
                     continue;
-                }
-                if let Some(json) = &e.json
-                    && json["role"].as_str() == Some("user")
-                {
-                    prompt = Some((e.id.to_string(), json["createdAt"].as_f64().unwrap_or(0.) / 1000.));
                 }
                 let row = match (built.get(&e.id), &e.json) {
                     (Some(row), _) => row.clone(),
@@ -3058,7 +2904,7 @@ impl View {
                     }
                     (None, None) => Built::default(),
                 };
-                list.extend(row.row.map(|shown| from_its_send(shown, &e.id, prompt.as_ref())));
+                list.extend(row.row);
                 seen.add(row.subagents.as_deref());
                 if at < whole_from && e.json.is_some() {
                     settle(e, at, older_todo);
@@ -3079,17 +2925,13 @@ impl View {
                 let turn = seconds(&session["startedAt"]).map(|t| t as f64);
                 let running = chats.running(&open.id);
                 let fresh = now_seconds() as f64 - sent < SEND_GRACE_SECONDS;
-                // Still on its way as the engine says (a Cloud machine coming
-                // up for it can take longer than the grace).
+                // Still on its way as the engine says (which can take longer
+                // than the grace).
                 let awaited = open.waiting.iter().any(|w| {
                     w["messageId"].as_str().is_some_and(|m| Some(m) == last["id"].as_str()) && w["failure"].is_null()
                 });
-                // On Cloud the turn is the send's: its clock counts from it,
-                // through the machine coming up, as its reply's does
-                // (`from_its_send`), never again from the machine's start.
-                let cloud = chats.chat(&open.id).is_some_and(|c| on_cloud(&c));
                 let waiting = match turn {
-                    Some(turn) if running && turn + 1. >= sent => Some(("working", if cloud { sent.min(turn) } else { turn })),
+                    Some(turn) if running && turn + 1. >= sent => Some(("working", turn)),
                     _ if running || fresh || awaited => Some(("sending", sent)),
                     _ => None,
                 };
@@ -3178,7 +3020,6 @@ impl View {
         // step as the list is published again meanwhile), sending.
         let mut pending = self.pending.borrow_mut();
         let prompts = pending.entry(id.clone()).or_default();
-        // (Shown already while its chat was being made: `chat.creating`.)
         prompts.retain(|p| p.id != message_id);
         let had_earlier_pending = !prompts.is_empty();
         prompts.push(Pending {
@@ -3188,9 +3029,6 @@ impl View {
             waiting: "sending",
             retry: None,
             at: stamp(now_seconds()),
-            held: false,
-            row: false,
-            transfers: Vec::new(),
         });
         drop(pending);
         if !fresh && !chats.running(&id) {
@@ -3230,21 +3068,12 @@ impl View {
             }
         }
         self.publish_messages();
-        // To a chat Cloud is still making: after its first message, which
-        // goes once it's made (`chat.send`'s flush).
-        if !fresh && chats.creating.borrow().contains_key(&id) {
-            chats.after_create.borrow_mut().entry(id).or_default().push(req);
-            return Ok(());
-        }
         // What it carries, uploaded to the chat's host.
         let mut paths = Vec::new();
         let mut images = 0;
         // (Each file here, by what it was sent as: an Appshot's context names
         // its picture by the path the agent has.)
         let mut sent_as: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        // (Asked once, when there's a file to send: `store_takes_files`.)
-        let mut through_store = None;
-        let mut transfers: Vec<Json> = Vec::new();
         for a in req.field("attachments").map(Value::list).unwrap_or_default() {
             let path = a.field("path").map(text).unwrap_or_default();
             let name = a.field("name").map(text).unwrap_or_else(|| path.clone());
@@ -3260,22 +3089,7 @@ impl View {
                 paths.push(path);
                 continue;
             }
-            let store = match through_store {
-                Some(store) => store,
-                None => {
-                    let store = goes_through_store(target.as_deref()).await;
-                    through_store = Some(store);
-                    store
-                }
-            };
-            let uploaded = if store {
-                stage(&path, &name).await.map(|(reference, transfer)| {
-                    transfers.push(transfer);
-                    reference
-                })
-            } else {
-                upload(&path, &name, target.as_deref()).await
-            };
+            let uploaded = upload(&path, &name, target.as_deref()).await;
             match uploaded {
                 Ok(at) => {
                     sent_as.insert(path.clone(), at.clone());
@@ -3318,9 +3132,6 @@ impl View {
             let mut params = json!({ "chatId": id, "text": words, "holdForTurnEnd": true });
             if !paths.is_empty() {
                 params["attachments"] = json!(paths);
-            }
-            if !transfers.is_empty() {
-                params["transfers"] = json!(transfers);
             }
             let queue_has_config = self
                 .open
@@ -3380,7 +3191,7 @@ impl View {
         let sent = match set_config {
             Some(params) => {
                 let engine = engine::get();
-                match first_send(switching, engine.call("Mutate", params), command_with(&id, run.clone(), &transfers)).await {
+                match first_send(switching, engine.call("Mutate", params), command(&id, run.clone())).await {
                     Ok(sent) => sent,
                     Err(e) => {
                         // Refused (a turn already running, a host too old to
@@ -3395,15 +3206,10 @@ impl View {
                     }
                 }
             }
-            None => command_with(&id, run.clone(), &transfers).await,
+            None => command(&id, run.clone()).await,
         };
         if sent.is_err() {
             // Not delivered: the prompt stays, failed, to send again.
-            if let Some(pending) = self.pending.borrow_mut().get_mut(&id)
-                && let Some(p) = pending.iter_mut().find(|p| p.id == message_id)
-            {
-                p.transfers = transfers;
-            }
             self.mark_failed(&id, &message_id, Some(run));
         } else if !fresh && runs_otherwise(&chat["config"], &config) {
             // Sent with another agent, model or effort than the chat had (the
@@ -3426,67 +3232,6 @@ impl View {
         }
         self.publish_messages();
         sent
-    }
-
-    /// The engine's outbox changed. What's in it shows as a prompt however it
-    /// was sent, even from before a restart: sending, or failed with a retry.
-    /// What left it is in the chat now, or (a row) in the queue, which shows it.
-    fn follow_held(&self, held: &[Json]) {
-        let mut changed = false;
-        {
-            let mut pending = self.pending.borrow_mut();
-            let message_of = |send: &Json| send["messageId"].as_str().map(str::to_owned);
-            let still_held =
-                |id: &str| held.iter().any(|send| send["messageId"].as_str() == Some(id));
-            pending.retain(|_, prompts| {
-                prompts.retain_mut(|p| {
-                    if !p.held || still_held(&p.id) {
-                        return true;
-                    }
-                    changed = true;
-                    p.held = false;
-                    p.waiting = "sending";
-                    !p.row
-                });
-                !prompts.is_empty()
-            });
-            for send in held {
-                let (Some(chat), Some(message)) = (send["chatId"].as_str(), message_of(send)) else {
-                    continue;
-                };
-                let waiting = if send["failure"].is_string() { "failed" } else { "sending" };
-                let row = send["queueRow"].as_bool() == Some(true);
-                let prompts = pending.entry(chat.to_owned()).or_default();
-                match prompts.iter_mut().find(|p| p.id == message) {
-                    Some(p) => {
-                        changed |= !p.held || p.waiting != waiting;
-                        p.held = true;
-                        p.row = row;
-                        p.waiting = waiting;
-                        p.retry = None;
-                    }
-                    None => {
-                        let (words, paths) =
-                            split_attachments(send["prompt"].as_str().unwrap_or_default());
-                        prompts.push(Pending {
-                            id: message,
-                            words,
-                            paths,
-                            waiting,
-                            retry: None,
-                            at: stamp(send["createdAt"].as_i64().unwrap_or(0) / 1000),
-                            held: true,
-                            row,
-                            transfers: Vec::new(),
-                        });
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if changed {
-            self.publish_messages();
-        }
     }
 
     /// A pending prompt that didn't go: failed, with the command that sends
@@ -3513,23 +3258,6 @@ impl View {
         CHATS.with(|c| c.forget_pending_switch(id, message_id));
     }
 
-    /// A send taken out of this device's outbox (`RemoveHeldSend`, #1256): it
-    /// never goes out. Its prompt shown here as on its way goes with it.
-    async fn remove_held(self: &Rc<Self>, args: Value) -> Result<Value, Outcome> {
-        let id = args.field("id").map(text).unwrap_or_default();
-        let item = args.field("item").map(text).unwrap_or_default();
-        let reply = engine::get()
-            .call("RemoveHeldSend", json!({ "chatId": id, "id": item }))
-            .await
-            .map_err(|e| held_removal_failure(&e))?;
-        let removed = reply["removed"].as_bool() == Some(true);
-        if removed && let Some(message) = args.field("message").map(text).filter(|m| !m.is_empty()) {
-            self.forget_pending(&id, &message);
-            self.publish_messages();
-        }
-        Ok(Value::Bool(removed))
-    }
-
     /// A failed prompt sent again (its run as it was), sending meanwhile.
     async fn retry(self: &Rc<Self>, args: Value) -> Result<(), Outcome> {
         let id = args.field("id").map(text).unwrap_or_default();
@@ -3537,22 +3265,14 @@ impl View {
         if self.open_id().as_deref() != Some(&id) {
             return Err("missing");
         }
-        let (run, transfers, held) = {
+        let run = {
             let mut pending = self.pending.borrow_mut();
             let prompts = pending.get_mut(&id).ok_or("missing")?;
             let p = prompts.iter_mut().find(|p| p.id == message_id).ok_or("missing")?;
             p.waiting = "sending";
-            (p.retry.clone(), p.transfers.clone(), p.held)
+            p.retry.clone()
         };
         self.publish_messages();
-        // In the engine's outbox: the engine has what it takes to send it.
-        if held {
-            return engine::get()
-                .call("RetryDelivery", json!({ "chatId": id }))
-                .await
-                .map(|_| ())
-                .map_err(|e| engine::outcome(&e));
-        }
         let Some(run) = run else {
             // It never got as far as a run (an upload failed): the composer
             // has the words; the row goes.
@@ -3560,7 +3280,7 @@ impl View {
             self.publish_messages();
             return Err("failed");
         };
-        let sent = command_with(&id, run.clone(), &transfers).await;
+        let sent = command(&id, run.clone()).await;
         if sent.is_err() {
             self.mark_failed(&id, &message_id, Some(run));
         }
@@ -4076,7 +3796,15 @@ fn plain_id(id: &str) -> bool {
 }
 
 async fn command(chat: &str, command: Json) -> Result<(), Outcome> {
-    command_with(chat, command, &[]).await
+    let params = json!({ "chatId": chat, "command": command });
+    engine::get()
+        .call("QueueCommand", params)
+        .await
+        .map(|_| ())
+        .map_err(|e| {
+            eprintln!("zeron-zgx: chat: {} for {chat} wasn't taken: {e}", command["kind"]);
+            engine::outcome(&e)
+        })
 }
 
 /// Whether `next` runs another agent than the `current` config names (one
@@ -4130,22 +3858,6 @@ async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
     .await
 }
 
-/// [`command`], with the files the engine delivers for it.
-async fn command_with(chat: &str, command: Json, transfers: &[Json]) -> Result<(), Outcome> {
-    let mut params = json!({ "chatId": chat, "command": command });
-    if !transfers.is_empty() {
-        params["transfers"] = json!(transfers);
-    }
-    engine::get()
-        .call("QueueCommand", params)
-        .await
-        .map(|_| ())
-        .map_err(|e| {
-            eprintln!("zeron-zgx: chat: {} for {chat} wasn't taken: {e}", command["kind"]);
-            engine::outcome(&e)
-        })
-}
-
 /// A file uploaded to the device the chat runs on: its path there.
 /// The most a file attached may weigh (the shipping app's
 /// `MAX_ATTACHMENT_BYTES`).
@@ -4161,53 +3873,12 @@ async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
     rx.recv().await
 }
 
-/// An engine that holds a Cloud chat's message until its files are in the edge's
-/// store (crates/proto `capabilities::ATTACHMENT_STORE_V1`).
-const ATTACHMENT_STORE_V1: &str = "attachment-store-v1";
-
-/// Whether a chat's files go through the edge's store: its machine may be
-/// asleep, so they can't wait on reaching it. Any other chat, or an engine
-/// that doesn't know the store, uploads straight to the host.
-fn store_takes_files(target: Option<&str>, capabilities: &Json) -> bool {
-    target.is_some_and(|device| zeron_proto::is_cloud_device(device, ""))
-        && capabilities
-            .as_array()
-            .is_some_and(|list| list.iter().any(|c| c.as_str() == Some(ATTACHMENT_STORE_V1)))
-}
-
-async fn goes_through_store(target: Option<&str>) -> bool {
-    if !target.is_some_and(|device| zeron_proto::is_cloud_device(device, "")) {
-        return false;
-    }
-    match engine::get().call("EngineInfo", json!({})).await {
-        Ok(info) => store_takes_files(target, &info["capabilities"]),
-        Err(_) => false,
-    }
-}
-
 /// A file's name as a chat names it: no folders.
 fn base_name(name: &str) -> &str {
     std::path::Path::new(name)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(name)
-}
-
-/// How a run names a file the engine delivers, and what tells it to.
-fn stored_file(upload_id: &str, name: &str) -> (String, Json) {
-    let file_name = base_name(name);
-    (
-        format!("pending://{upload_id}/{file_name}"),
-        json!({ "uploadId": upload_id, "fileName": file_name }),
-    )
-}
-
-/// A file committed to this device's engine, which takes it on from there:
-/// how the prompt names it, and what the send tells the engine to deliver.
-async fn stage(path: &str, name: &str) -> Result<(String, Json), Outcome> {
-    let upload_id = new_id();
-    upload_as(&upload_id, path, name, None).await?;
-    Ok(stored_file(&upload_id, name))
 }
 
 async fn upload(path: &str, name: &str, target: Option<&str>) -> Result<String, Outcome> {
@@ -6266,10 +5937,6 @@ enum CallKind {
     Fetch,
     Todo,
     Other,
-    /// A Cloud machine's own setup step (`woke`: its wake).
-    Cloud {
-        woke: bool,
-    },
 }
 impl Tally {
     fn of(p: &Json) -> Tally {
@@ -6292,10 +5959,7 @@ impl Tally {
                     "search" | "glob" | "webSearch" => (CallKind::Search, None),
                     "webFetch" => (CallKind::Fetch, None),
                     "todo" => (CallKind::Todo, None),
-                    _ => match cloud_setup_step(p) {
-                        Some(step) => (CallKind::Cloud { woke: step == "wake" }, None),
-                        None => (CallKind::Other, None),
-                    },
+                    _ => (CallKind::Other, None),
                 };
                 Tally::Call {
                     kind,
@@ -6320,9 +5984,6 @@ struct GroupTally {
     fetches: usize,
     todos: usize,
     other: usize,
-    /// A Cloud machine's setup steps (counted in `other` too), and its wakes.
-    cloud: usize,
-    woke: usize,
     failed: usize,
     /// Each file once, however often it was edited: how many edits each.
     edited: HashMap<String, usize>,
@@ -6361,13 +6022,6 @@ impl GroupTally {
                     CallKind::Fetch => step(&mut self.fetches),
                     CallKind::Todo => step(&mut self.todos),
                     CallKind::Other => step(&mut self.other),
-                    CallKind::Cloud { woke } => {
-                        step(&mut self.other);
-                        step(&mut self.cloud);
-                        if *woke {
-                            step(&mut self.woke);
-                        }
-                    }
                     CallKind::Edit => {
                         let path = edited.clone().unwrap_or_default();
                         if add {
@@ -6386,15 +6040,6 @@ impl GroupTally {
     /// The line: its thinking, then what its tools did, then how many failed;
     /// the first letter raised.
     fn text(&self) -> String {
-        // A Cloud machine's setup alone reads as what happened to the machine,
-        // as the shipping app's (zeron_proto `tool_group_summary`).
-        if self.calls > 0 && self.cloud == self.calls && self.thoughts == 0 {
-            let mut line = if self.woke > 0 { "Woke the Cloud machine" } else { "Set up the Cloud machine" }.to_owned();
-            if self.failed > 0 {
-                line.push_str(&format!(" · {} failed", self.failed));
-            }
-            return line;
-        }
         let mut segments: Vec<String> = Vec::new();
         match self.thoughts {
             0 => {}
@@ -6526,16 +6171,6 @@ fn live_tool(id: &str, part: &Json, live: bool) -> Option<Value> {
     built
 }
 
-/// The Cloud machine setup step a tool part records ("start", "wake",
-/// "clone", "branch"), if it is one (zeron_proto `cloud_setup_step`).
-fn cloud_setup_step(part: &Json) -> Option<&str> {
-    let call = &part["call"];
-    if call["kind"].as_str() != Some("unknown") {
-        return None;
-    }
-    call["input"][zeron_proto::CLOUD_SETUP_KEY].as_str()
-}
-
 fn tool_row(part: &Json, live: bool) -> Option<Value> {
     let id = part["id"].as_str()?;
     let (kind, verb, target): (&str, String, Option<String>) = match part["kind"].as_str()? {
@@ -6568,13 +6203,6 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
                 "webFetch" => ("web", "Fetched".into(), s("url")),
                 "webSearch" => ("web", "Searched the web".into(), s("query")),
                 "todo" => ("todo", "Updated the plan".into(), None),
-                // A Cloud machine's own setup ("Woke the machine", "Cloned
-                // acme/app"): its name is what it did, the machine's glyph
-                // (git's for its checkout), as the shipping app draws it.
-                "unknown" if cloud_setup_step(part).is_some() => {
-                    let kind = if matches!(cloud_setup_step(part), Some("clone" | "branch")) { "git" } else { "cloud" };
-                    (kind, s("name").unwrap_or_default(), None)
-                }
                 "mcp" => {
                     let tool = s("tool").unwrap_or_default();
                     if tool == "Agent" || tool.starts_with("Agent: ") {
@@ -6670,11 +6298,6 @@ fn call_text(part: &Json) -> Option<String> {
         return None;
     }
     let call = &part["call"];
-    // A Cloud setup step opens to the command it ran (a clone's), never the
-    // step's own bookkeeping.
-    if cloud_setup_step(part).is_some() {
-        return call["input"]["command"].as_str().filter(|c| !c.trim().is_empty()).map(str::to_owned);
-    }
     let s = |k: &str| call[k].as_str().filter(|v| !v.trim().is_empty());
     let input = |head: String| match call.get("input").filter(|v| !v.is_null()) {
         Some(v) => format!("{head}\n{}", serde_json::to_string_pretty(v).unwrap_or_default()),
@@ -6979,8 +6602,6 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
         ("ask", ask),
         ("queue", Value::List(queue.into())),
         ("waiting", waiting_value(&open.waiting)),
-        // A new chat on Cloud before its machine is known (`chat.creating`).
-        ("cloud", Value::Bool(chat["cloud"].as_bool() == Some(true))),
         ("todos", todos(open)),
         ("tasks", Value::List(tasks.into())),
     ];
@@ -7056,32 +6677,6 @@ fn todos(open: &Open) -> Value {
 /// How long a sent prompt reads "sending" with no turn to show for it, as
 /// the shipping app's grace before it calls a send undelivered.
 const SEND_GRACE_SECONDS: f64 = 60.;
-
-/// Whether a chat (its row) runs on Cloud: made there, or on a Cloud machine.
-fn on_cloud(chat: &Json) -> bool {
-    chat["cloud"].as_bool() == Some(true) || chat["deviceId"].as_str().is_some_and(|d| zeron_proto::is_cloud_device(d, ""))
-}
-
-/// A reply row (entry `id`), with when its turn began when that's before
-/// the reply itself (`turn_from`, what its working clock counts from): a
-/// Cloud machine's setup entry opens the turn of the message that brought
-/// the machine up, and that turn began at the send (`prompt`, the latest
-/// prompt and when it was sent), as its "Worked for" counts it (the
-/// engine's `count_duration_from`), not when the machine got to it.
-fn from_its_send(row: Value, id: &str, prompt: Option<&(String, f64)>) -> Value {
-    let Some((prompt, sent)) = prompt else { return row };
-    if zeron_proto::cloud_setup_message_id(id) != Some(prompt.as_str()) || *sent <= 0. {
-        return row;
-    }
-    let started = match row.field("started") {
-        Some(Value::Num(n)) => *n,
-        _ => return row,
-    };
-    if *sent >= started {
-        return row;
-    }
-    with_fields(row, [("turn_from", Value::Num(*sent))])
-}
 
 /// A record with more fields (or some replaced).
 fn with_fields<const N: usize>(record: Value, extra: [(&str, Value); N]) -> Value {
@@ -7203,22 +6798,11 @@ fn seconds(value: &Json) -> Option<i64> {
     Some(out)
 }
 
-/// Why `RemoveHeldSend` didn't answer: "unsupported" from an engine from before
-/// it (which can't take a send back), else as any call's.
-fn held_removal_failure(error: &str) -> Outcome {
-    let lower = error.to_ascii_lowercase();
-    if lower.contains("unknown method") || lower.contains("unknownmethod") {
-        "unsupported"
-    } else {
-        engine::outcome(error)
-    }
-}
-
 /// A chat's messages not yet taken by its agent: each its id, the message it
 /// becomes, its words (without the attachments' trailer: the files' names,
-/// when there are no words), when it went out and when it stops being run
-/// (seconds, as the scripts' times are), whether it's still in this device's
-/// outbox, and why it stopped trying, if it did.
+/// when there are no words), when it went out, when it stops being run
+/// (seconds, as the scripts' times are), and why it stopped trying, if it
+/// did.
 fn waiting_value(items: &[Json]) -> Value {
     let secs = |v: &Json| v.as_f64().map_or(Value::Nil, |ms| Value::Num(ms / 1000.));
     let s = |v: &Json| v.as_str().filter(|t| !t.is_empty()).map_or(Value::Nil, Value::from);
@@ -7238,7 +6822,6 @@ fn waiting_value(items: &[Json]) -> Value {
                     ("text", words(&w["prompt"])),
                     ("sent", secs(&w["sentAt"])),
                     ("expires", secs(&w["expiresAt"])),
-                    ("held", Value::Bool(w["held"].as_bool() == Some(true))),
                     ("failure", s(&w["failure"])),
                 ])
             })
@@ -7247,15 +6830,11 @@ fn waiting_value(items: &[Json]) -> Value {
     )
 }
 
-/// Whether a device's agent is one its composer offers. On a Cloud session's
-/// machine, one Cloud has no account for still is: the chat already runs it, so
-/// its model must read as itself (a new chat on Cloud, picked by the logical
-/// device, still offers only those it can run).
-fn offered(h: &Json, device: &str) -> bool {
-    let session_machine = device.starts_with("cloud-");
+/// Whether a device's agent is one its composer offers.
+fn offered(h: &Json, _device: &str) -> bool {
     h["id"].as_str() != Some("mock")
         && h["installed"].as_bool() != Some(false)
-        && (session_machine || h["enabled"].as_bool() != Some(false))
+        && h["enabled"].as_bool() != Some(false)
 }
 
 fn stale(updated: &Json) -> bool {
@@ -8126,27 +7705,6 @@ mod tests {
         assert_eq!(known["laptop"].models["codex"][0]["id"], "whole");
     }
 
-    /// Cloud's catalog, looked at for Cloud itself or for any chat's
-    /// machine, is kept once, as every Cloud chat's; another device's is its
-    /// own.
-    #[test]
-    fn every_cloud_chat_shares_cloud_s_one_catalog() {
-        assert_eq!(known_key("cloud"), "cloud");
-        assert_eq!(known_key("cloud-0929bb0c-b8d5-471c-bb9f-4c9d0017d910"), "cloud");
-        assert_eq!(known_key("a1720f07-d07e-4637-b2f4-dfe950814e42"), "a1720f07-d07e-4637-b2f4-dfe950814e42");
-        let mut known = HashMap::new();
-        let remote = |device: &str| Remote {
-            device: device.into(),
-            harnesses: vec![json!({ "id": "antigravity" })],
-            models: HashMap::new(),
-            ready: true,
-        };
-        keep_known(&mut known, remote("cloud"));
-        keep_known(&mut known, remote("cloud-1"));
-        assert_eq!(known.len(), 1);
-        assert!(known["cloud"].ready);
-    }
-
     /// A chat on another device names its model before (or without) that
     /// device's catalog: its id, then the catalog's name once one has it.
     #[test]
@@ -8191,14 +7749,14 @@ mod tests {
     }
 
     /// A new chat shows the agent and model it was sent with from its first
-    /// frame: on Cloud its row has no config until Cloud has made it and
-    /// the first send's config lands, and was shown meanwhile as Claude Code
-    /// (the stand-in for a row with no agent), its default model in the chip.
+    /// frame: its row has no config until the first send's config lands, and
+    /// was shown meanwhile as Claude Code (the stand-in for a row with no
+    /// agent), its default model in the chip.
     #[test]
     fn a_new_chat_shows_what_it_was_sent_with_until_its_row_does() {
         let chats = Chats::default();
         let open = Open { id: "c".into(), ..Open::default() };
-        chats.chats.borrow_mut().insert("c".into(), json!({ "id": "c", "cloud": true }));
+        chats.chats.borrow_mut().insert("c".into(), json!({ "id": "c" }));
         let field = |chats: &Chats, k: &str| session_value(chats, &open, false).field(k).map(text);
         assert_eq!(field(&chats, "harness").as_deref(), Some("claude-code"), "the stand-in, before");
         let sent = Value::record([("model", Value::from("grok/grok-4.7")), ("harness", Value::from("grok")), ("effort", Value::from("high"))]);
@@ -8217,24 +7775,6 @@ mod tests {
         // No agent to show: nothing kept.
         chats.starts_with("d", merged_config(&Json::Null, &Value::record([("effort", Value::from("high"))])));
         assert!(!chats.starting.borrow().contains_key("d"));
-    }
-
-    /// A Cloud machine's setup opens the turn of the message that woke it:
-    /// its working clock counts from that send, through the wake, rather
-    /// than starting again when the machine got to it. Any other reply's
-    /// clock is its own.
-    #[test]
-    fn a_cloud_setup_replys_clock_counts_from_its_send() {
-        let reply = |id: &str, started: f64| Value::record([("id", Value::from(id)), ("started", Value::Num(started))]);
-        let prompt = ("m1".to_owned(), 100.);
-        let turn_from = |row: Value| row.field("turn_from").and_then(|v| if let Value::Num(n) = v { Some(*n) } else { None });
-        let setup = zeron_proto::cloud_setup_entry_id("m1");
-        assert_eq!(turn_from(from_its_send(reply(&setup, 160.), &setup, Some(&prompt))), Some(100.));
-        assert_eq!(turn_from(from_its_send(reply("r2", 160.), "r2", Some(&prompt))), None, "an ordinary reply");
-        let other = zeron_proto::cloud_setup_entry_id("m0");
-        assert_eq!(turn_from(from_its_send(reply(&other, 160.), &other, Some(&prompt))), None, "another message's setup");
-        assert_eq!(turn_from(from_its_send(reply(&setup, 90.), &setup, Some(&prompt))), None, "never later than the reply");
-        assert_eq!(turn_from(from_its_send(reply(&setup, 160.), &setup, None)), None);
     }
 
     /// A sign-in looks up the models of an agent the picker lists, and of one
@@ -8961,45 +8501,6 @@ mod tests {
         assert_eq!(paths, ["/tmp/a.png"]);
     }
 
-    /// A Cloud machine's own setup (the entry its engine writes under the
-    /// message that woke it) reads as what happened to the machine: each step
-    /// by its name, the machine's glyph or git's, and a clone opening to its
-    /// command, never the step's bookkeeping.
-    #[test]
-    fn a_cloud_machines_setup_reads_as_the_machine() {
-        let step = |id: &str, name: &str, step: &str, command: Option<&str>, error: bool| {
-            let mut input = json!({ "cloudSetup": step });
-            if let Some(c) = command {
-                input["command"] = json!(c);
-            }
-            json!({ "kind": "tool", "id": id, "call": { "kind": "unknown", "name": name, "input": input }, "resolved": true, "isError": error })
-        };
-        let woke = json!({ "id": "m.cloud-setup", "role": "assistant", "status": "streaming", "parts": [
-            step("m.cloud-machine", "Woke the machine", "wake", None, false),
-            step("m.cloud-clone", "Cloned acme/app", "clone", Some("git clone acme/app"), false),
-        ] });
-        let Value::List(woke) = blocks(&woke) else { panic!("no blocks") };
-        assert_eq!(text_of(&woke[0], "summary"), "Woke the Cloud machine");
-        let Some(Value::List(tools)) = woke[0].field("tools") else { panic!("no tools") };
-        assert_eq!(text_of(&tools[0], "kind"), "cloud");
-        assert_eq!(text_of(&tools[0], "verb"), "Woke the machine");
-        assert!(tools[0].field("target").is_none() && tools[0].field("call").is_none());
-        assert_eq!(text_of(&tools[1], "kind"), "git");
-        assert_eq!(text_of(&tools[1], "call"), "git clone acme/app");
-        let started = json!({ "id": "n.cloud-setup", "role": "assistant", "status": "done", "parts": [
-            step("n.cloud-machine", "Started a machine", "start", None, false),
-            step("n.cloud-clone", "Couldn't clone acme/app", "clone", None, true),
-        ] });
-        let Value::List(started) = blocks(&started) else { panic!("no blocks") };
-        assert_eq!(text_of(&started[0], "summary"), "Set up the Cloud machine · 1 failed");
-        // An agent's own unknown tool is still one.
-        let other = json!({ "id": "o", "role": "assistant", "status": "done", "parts": [
-            { "kind": "tool", "id": "t", "call": { "kind": "unknown", "name": "Frobnicate", "input": { "x": 1 } }, "resolved": true, "isError": false },
-        ] });
-        let Value::List(other) = blocks(&other) else { panic!("no blocks") };
-        assert_eq!(text_of(&other[0], "summary"), "Called 1 tool");
-    }
-
     #[test]
     fn a_replys_tools_group_between_its_text() {
         let text = |id: &str| json!({ "kind": "text", "id": id, "text": "words" });
@@ -9204,51 +8705,28 @@ mod tests {
             json!({ "id": "c1", "chatId": "s2", "messageId": "m1", "prompt": "Ship it", "issuedBy": "mac",
                 "sentAt": 1_800_000_000_000_i64, "expiresAt": 1_800_604_800_000_i64 }),
             json!({ "id": "o1", "chatId": "s2", "prompt": "With files", "issuedBy": "mac", "sentAt": 1_800_000_000_000_i64,
-                "held": true, "failure": "too many files are waiting for Cloud machines to collect them; retry once one has" }),
+                "failure": "too many files are waiting to be collected; retry once one has" }),
         ];
         let out: Json = serde_json::from_str(&super::waiting_value(&items).to_json()).unwrap();
         assert_eq!(out[0]["text"], "Ship it");
         assert_eq!(out[0]["message"], "m1");
         assert_eq!(out[0]["sent"], 1_800_000_000.0);
         assert_eq!(out[0]["expires"], 1_800_604_800.0);
-        assert_eq!(out[0]["held"], false);
         assert!(out[0]["failure"].is_null());
-        assert_eq!(out[1]["held"], true);
         assert!(out[1]["expires"].is_null());
         assert!(out[1]["failure"].as_str().unwrap().starts_with("too many files"));
     }
 
     #[test]
-    fn an_outbox_send_reads_as_its_words_or_its_files() {
+    fn a_waiting_send_reads_as_its_words_or_its_files() {
         let trailer = "\n\nAttached images (local files — open them to view):\n- /tmp/up/a.png\n- /tmp/up/b.pdf";
         let items = vec![
-            json!({ "id": "o1", "prompt": format!("Look at these{trailer}"), "held": true }),
-            json!({ "id": "o2", "prompt": format!("See the attached image(s).{trailer}"), "held": true }),
+            json!({ "id": "o1", "prompt": format!("Look at these{trailer}") }),
+            json!({ "id": "o2", "prompt": format!("See the attached image(s).{trailer}") }),
         ];
         let out: Json = serde_json::from_str(&super::waiting_value(&items).to_json()).unwrap();
         assert_eq!(out[0]["text"], "Look at these");
         assert_eq!(out[1]["text"], "a.png, b.pdf");
-    }
-
-    #[test]
-    fn an_engine_without_removal_says_so() {
-        assert_eq!(super::held_removal_failure("unknown method: RemoveHeldSend"), "unsupported");
-        assert_eq!(super::held_removal_failure("offline"), "offline");
-        assert_eq!(super::held_removal_failure("chat not found"), "failed");
-    }
-
-    #[test]
-    fn a_cloud_chats_own_agent_stays_offered_without_an_account() {
-        let codex = json!({ "id": "codex", "installed": true, "enabled": false });
-        // On the chat's own machine: listed, so its model reads as itself.
-        assert!(super::offered(&codex, "cloud-s-chat-1"));
-        // Anywhere else (a computer, the logical Cloud device a new chat picks
-        // from): only what can run there.
-        assert!(!super::offered(&codex, "cloud"));
-        assert!(!super::offered(&codex, "mac"));
-        assert!(!super::offered(&json!({ "id": "mock" }), "cloud-s-chat-1"));
-        assert!(!super::offered(&json!({ "id": "claude-code", "installed": false }), "cloud-s-chat-1"));
-        assert!(super::offered(&json!({ "id": "claude-code" }), "mac"));
     }
 
     #[test]
@@ -9616,9 +9094,6 @@ mod tests {
                 waiting: "sending",
                 retry: None,
                 at: None,
-                held: false,
-                row: false,
-                transfers: Vec::new(),
             }],
         );
         let ids = || -> Vec<String> {

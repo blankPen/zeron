@@ -221,8 +221,7 @@ export type CardProps = {
 	-- back, Claude's when it can't finish in the browser) or "failed".
 	foot: (string | () -> string)?,
 	enabled: State<boolean>,
-	-- An agent nothing here switches or updates (Cloud's: on every Cloud
-	-- machine, its accounts alone managed here): no switch, no Update.
+	-- An agent nothing here switches or updates: no switch, no Update.
 	fixed: boolean?,
 	-- The account in use, by its email.
 	active: () -> string?,
@@ -296,15 +295,10 @@ export type CardProps = {
 	on_rename: ((a: Account, name: string) -> any)?,
 	keys_here: (() -> boolean)?,
 	-- Where an added key is kept, said under its field (nil: on this Mac,
-	-- in the agent's own settings); one kept elsewhere (Cloud's vault)
-	-- takes no name.
+	-- in the agent's own settings); one kept elsewhere takes no name.
 	keys_kept: (() -> string)?,
 	key_request: (() -> string?)?,
 	key_request_seen: (() -> ())?,
-	-- How the agent signs in where it's shown, when that differs from its
-	-- own way (Cloud's: "On Cloud, Muse Code uses a Meta API key…"): a row
-	-- under its head.
-	note: (() -> string?)?,
 	-- Whether Add account (a sign-in) is offered at all: an agent that runs
 	-- on API keys alone there has no foot to add with (nil: it is).
 	can_add: (() -> boolean)?,
@@ -1213,8 +1207,7 @@ local function key_dialog(c: CardProps, open: State<boolean>, choice: State<stri
 						end,
 					},
 					-- What to call it (it has no address of its own): left
-					-- blank, its provider and last four. (Cloud's vault keeps
-					-- no names.)
+					-- blank, its provider and last four.
 					if c.keys_kept then nil else TextField {
 						value = name,
 						label = locale.t("ds.provider_card.key_name_optional"),
@@ -1545,24 +1538,9 @@ function M.Card(c: CardProps): Node
 		end
 	-- An agent with a login per model provider: its accounts, a provider's
 	-- together, and its add rows at the foot.
-	local note = if c.note
-		then ui.show(function(): boolean
-			return (c.note :: any)() ~= nil
-		end, ui.column {
-			w_full = true,
-			rule(),
-			Settings.Row {
-				label = locale.t("ds.provider_card.how_it_signs_in"),
-				description = function(): string
-					return (c.note :: any)() or ""
-				end,
-				lead = M.disc(Icon { name = "cloud", size = 16 }),
-			},
-		})
-		else nil
 	if c.groups then
 		return Settings.Group {
-			ui.column { w_full = true, head, note, grouped(c, kind) },
+			ui.column { w_full = true, head, grouped(c, kind) },
 		}
 	end
 	local function adds(): boolean

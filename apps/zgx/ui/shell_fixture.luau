@@ -499,63 +499,6 @@ end
 -- (`fixture.icons_outdated`: refused as an engine from before project
 -- icons refuses it.)
 local icons_refused: string? = nil
--- Cloud's machines among the devices, as the engine lists them: two
--- sessions' (their platform, id and capability say Cloud's), never a device
--- to pick.
-ui.command {
-	id = "fixture.sessions_loading",
-	title = "Fixture: an engine that hasn't answered, no chats heard",
-	run = function()
-		unheard = true
-		model.chats = {}
-		model.projects = {}
-		model.places.pinned = {}
-		publish()
-	end,
-}
-ui.command {
-	id = "fixture.no_sessions",
-	title = "Fixture: an engine that answered, with no chats",
-	run = function()
-		unheard = false
-		model.chats = {}
-		model.projects = {}
-		model.places.pinned = {}
-		publish()
-	end,
-}
-ui.command {
-	id = "fixture.cloud_machines",
-	title = "Fixture: Cloud sessions' machines among the devices",
-	run = function()
-		table.insert(model.devices, { id = "cloud-s1", name = "Cloud session", platform = "cloud", here = false, online = false, cloud = true })
-		table.insert(model.devices, { id = "cloud-s2", name = "Cloud session", platform = "cloud", here = false, online = false, cloud = true })
-		publish()
-	end,
-}
--- Cloud chats' machines, each with its own copy of the repository's
--- project (as the engine stamps them, one repository identity), as Wing's
--- beta.5 had them: zeronsh/zeron on three, acme/app on a fourth, and a
--- clone of zeronsh/zeron on this Mac too.
-ui.command {
-	id = "fixture.cloud_projects",
-	title = "Fixture: Cloud machines, each with a copy of a repository's project",
-	run = function()
-		for i = 1, 4 do
-			table.insert(model.devices, { id = `cloud-m{i}`, name = "Cloud session", platform = "cloud", here = false, online = false, cloud = true })
-		end
-		local zeron = { github = "zeronsh/zeron", repository = "github.com/zeronsh/zeron", path = "/home/user/zeron", git = true }
-		for i, created in { 100, 300, 200 } do
-			table.insert(model.projects, { id = `zc{i}`, name = "zeron", device = `cloud-m{i}`, path = zeron.path, git = true, github = zeron.github, repository = zeron.repository, created = created })
-		end
-		table.insert(model.projects, { id = "app1", name = "app", device = "cloud-m4", path = "/home/user/app", git = true, github = "acme/app", repository = "github.com/acme/app", created = 150 })
-		table.insert(model.projects, { id = "zmac", name = "zeron", device = "mac", path = "/work/zeron", git = true, github = "zeronsh/zeron", repository = "github.com/zeronsh/zeron", created = 50 })
-		table.insert(model.chats, { id = "zc1a", title = "Cloud fix", project = "zc1", device = "cloud-m1", status = "working", updated = NOW - 120, created = NOW - HOUR, agent = "claude" })
-		table.insert(model.chats, { id = "zc2a", title = "Cloud docs", project = "zc2", device = "cloud-m2", updated = NOW - 2 * HOUR, created = NOW - 3 * HOUR, agent = "claude" })
-		table.insert(model.archived, { id = "zc3a", title = "Cloud old", project = "zc3", device = "cloud-m3", updated = NOW - 30 * HOUR, created = NOW - 31 * HOUR, agent = "claude" })
-		publish()
-	end,
-}
 ui.command { id = "fixture.icons_outdated", title = "Fixture: an engine without project icons", menu = "Fixture", run = function()
 	icons_refused = "outdated"
 end }
@@ -686,7 +629,7 @@ projects_stub.clone = function(device: string, url: string, parent: string): any
 end
 local made = 0
 projects_stub.create = function(device: string, path: string, git: boolean, repo: string?): any
-	-- (A Cloud project's repository after it.)
+	-- (A clone's repository, when one is given.)
 	note(`create:{device}:{path}:{tostring(git)}{if repo then `:{repo}` else ""}`)
 	made += 1
 	local id = `new{made}`
@@ -1008,8 +951,7 @@ for _, word in { "unsaved", "offline", "reconnecting", "fine" } do
 end
 -- Archived over the days (Settings → Archived): 37, by when each last
 -- moved (today, yesterday, this week, earlier; anchored to today's start,
--- so a run near midnight groups them the same), two on Cloud machines of
--- their own.
+-- so a run near midnight groups them the same).
 local function day_start(at: number): number
 	local d = os.date("*t", at) :: any
 	d.hour, d.min, d.sec = 0, 0, 0
@@ -1017,9 +959,9 @@ local function day_start(at: number): number
 end
 ui.command {
 	id = "archived_days",
-	title = "Archived: 37 sessions over the days, two on Cloud",
+	title = "Archived: 37 sessions over the days",
 	run = function()
-		local titles = { "Port the sidebar fold", "Fix flaky login test", "Draft release notes", "Investigate memory spike", "Refactor engine RPC", "Theme picker polish", "Cloud machine warmup", "Update onboarding copy", "Bisect the scroll bug", "Rename settings keys", "Wire the panel home", "Audit the icon set" }
+		local titles = { "Port the sidebar fold", "Fix flaky login test", "Draft release notes", "Investigate memory spike", "Refactor engine RPC", "Theme picker polish", "Machine warmup", "Update onboarding copy", "Bisect the scroll bug", "Rename settings keys", "Wire the panel home", "Audit the icon set" }
 		local now = os.time()
 		local today = day_start(now)
 		local function at(i: number): number
@@ -1035,27 +977,17 @@ ui.command {
 		model.archived = {}
 		for i = 1, 37 do
 			local p = if i % 3 == 0 then "borealis" else "atlas"
-			local cloud = i == 4 or i == 20
 			table.insert(model.archived, {
 				id = `ar{i}`,
 				title = if i <= #titles then titles[i] else `{titles[(i - 1) % #titles + 1]} {i}`,
 				project = p,
-				device = if cloud then `cloud-ar{i}` elseif p == "borealis" then "box" else "mac",
+				device = if p == "borealis" then "box" else "mac",
 				updated = at(i),
 				created = at(i) - 3 * HOUR,
 				agent = if i % 4 == 1 then "openai" else "claude",
 				harness = if i % 4 == 1 then "codex" else nil,
 			})
 		end
-		publish()
-	end,
-}
--- One archived session, on a Cloud machine of its own.
-ui.command {
-	id = "archived_one_cloud",
-	title = "Archived: one session, on Cloud",
-	run = function()
-		model.archived = { { id = "solo", title = "On a machine of its own", project = "atlas", device = "cloud-solo", updated = os.time() - 60, created = os.time() - HOUR, agent = "claude" } }
 		publish()
 	end,
 }
@@ -1414,8 +1346,7 @@ ui.command {
 		publish()
 	end,
 }
--- Tidy the tests' side chats, one with a side chat of its own, and a Cloud
--- delegate (a computer's chat keeps that one when it's deleted): what its
+-- Tidy the tests' side chats, one with a side chat of its own: what its
 -- delete says goes with it, as the host counts it (tests/
 -- sidebar_delete_children; the counting is src/sessions.rs `deleted_with`).
 ui.command {
@@ -1427,7 +1358,7 @@ ui.command {
 			a3 = {
 				{ id = "t1", parent = "a3", title = "Split the slow suite", device = "mac", updated = NOW - 40, created = NOW - HOUR, agent = "claude" },
 				{ id = "t2", parent = "a3", title = "Drop the dead fixtures", device = "mac", updated = NOW - 50, created = NOW - HOUR, agent = "claude", child_kind = "side" },
-				{ id = "t3", parent = "a3", title = "Run it on Cloud", device = "cloud-t3", updated = NOW - 60, created = NOW - HOUR, agent = "claude", child_kind = "subagent" },
+				{ id = "t3", parent = "a3", title = "Run it here", device = "mac", updated = NOW - 60, created = NOW - HOUR, agent = "claude", child_kind = "subagent" },
 			},
 			t1 = {
 				{ id = "t4", parent = "t1", title = "Time each test", device = "mac", updated = NOW - 70, created = NOW - HOUR, agent = "claude" },

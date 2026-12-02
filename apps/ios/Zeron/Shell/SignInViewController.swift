@@ -62,7 +62,7 @@ final class SignInViewController: UIViewController {
         wallpaper.frame = view.bounds
         wallpaper.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(wallpaper)
-        let mark = UIImageView(image: CloudUI.zeronMark)
+        let mark = UIImageView(image: UIComponents.zeronMark)
         mark.tintColor = Palette.text
         mark.contentMode = .scaleAspectFit
         mark.translatesAutoresizingMaskIntoConstraints = false
@@ -82,7 +82,7 @@ final class SignInViewController: UIViewController {
         tagline.textColor = Palette.secondary
         tagline.textAlignment = .center
         tagline.numberOfLines = 0
-        let start = CloudUI.primaryButton("Get started") { [weak self] in self?.getStarted() }
+        let start = UIComponents.primaryButton("Get started") { [weak self] in self?.getStarted() }
         start.accessibilityIdentifier = "sign-in"
 
         let top = UIStackView(arrangedSubviews: [mark, title, tagline])

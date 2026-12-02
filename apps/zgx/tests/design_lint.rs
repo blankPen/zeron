@@ -55,7 +55,7 @@ fn actions() -> BTreeSet<String> {
 }
 
 /// What the stubs answer where nothing won't do (a list the script walks).
-const ANSWERS: &[(&str, &str)] = &[("account.orgs", "[]"), ("account.onboarding", "[]")];
+const ANSWERS: &[(&str, &str)] = &[("account.onboarding", "[]")];
 
 /// `entry` mounted headless, every action a stub answering nothing.
 fn mount(entry: &str, shared: &[(&'static str, &'static str)]) -> TestApp {
@@ -182,7 +182,7 @@ fn nothing_hard_codes_a_style() {
     main.frames(60);
     assert_eq!(main.error(), None, "the main window failed to build, so the lint saw only part of it");
     all.extend(findings(&main));
-    for step in ["signin", "appearance", "username", "card", "org", "invite", "github", "providers", "done"] {
+    for step in ["signin", "appearance", "username", "providers", "done"] {
         let setup = mount("app.luau", &[("window", "onboarding"), ("onboarding.start", step)]);
         resize(&setup, 680., 500.);
         setup.frames(60);

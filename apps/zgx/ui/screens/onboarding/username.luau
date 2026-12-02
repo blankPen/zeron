@@ -1,12 +1,12 @@
 -- Right after sign-in, for an account with no username yet: choosing one.
--- It's the card's address (zeron.sh/c/mara), so there's no card without
--- one, and it's chosen once. The gallery's Claim your username
--- (demos/example_username) is the design; this asks Zeron for real.
+-- It's the name plugins credit ("Made by @mara"), and it's chosen once. The
+-- gallery's Claim your username (demos/example_username) is the design;
+-- this asks Zeron for real.
 --
--- One field; under it the address it makes, then, a beat after the typing
+-- One field; under it the name it makes, then, a beat after the typing
 -- stops, what Zeron says of it (free, taken, reserved) or what keeps it
 -- from being a username yet, said before anyone is asked. The way on opens
--- only once it's free; it claims the name and goes on to the card. Gone
+-- only once it's free; it claims the name and goes on. Gone
 -- wrong, the line under the title says so and the button offers another
 -- go; nothing else moves. Signed into the wrong account: Sign out is on
 -- the look (Make it yours), one step back.
@@ -23,8 +23,8 @@ export type Props = {
 	count: number?,
 	on_back: () -> (),
 	on_not_now: () -> (),
-	-- Claimed: on to the card, with it.
-	on_claimed: (card: api.Card) -> (),
+	-- Claimed: on, with the name.
+	on_claimed: (claimed: { username: string }) -> (),
 	-- Signed out from here (or the session went): back to the start.
 	on_signed_out: () -> (),
 	-- Already has one (claimed elsewhere a moment ago): past this step.
@@ -40,7 +40,7 @@ return function(props: Props): Node
 	-- long), or "checking", "available", "taken", "reserved", "unknown"
 	-- (Zeron couldn't be asked).
 	local check = ui.use_state("empty")
-	-- Claiming, and what the last claim ended in (an api word), if not a card.
+	-- Claiming, and what the last claim ended in (an api word), if not done.
 	local saving = ui.use_state(false)
 	local failed = ui.use_state(nil :: string?)
 	-- Whether the account has one is asked at sign-in, but the answer can
@@ -125,9 +125,9 @@ return function(props: Props): Node
 		local u = handle()
 		saving:set(true)
 		failed:set(nil)
-		api.claim(u):after(function(card: api.Card)
+		api.claim(u):after(function(claimed: { username: string })
 			saving:set(false)
-			props.on_claimed(card)
+			props.on_claimed(claimed)
 		end, function(err: any)
 			saving:set(false)
 			local word = err.message
@@ -175,7 +175,7 @@ return function(props: Props): Node
 		ui.row {
 			items = "center",
 			min_w = 0,
-			ui.text { "zeron.sh/c/", text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+			ui.text { "@", text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
 			ds.FadeText {
 				handle,
 				text_size = "$font.size.sm",
@@ -206,7 +206,7 @@ return function(props: Props): Node
 	return Onboarding.Step {
 		step = props.step,
 		count = props.count,
-		-- Back to the look, and no skipping (a username is the card;
+		-- Back to the look, and no skipping (the name is chosen once;
 		-- skipping was at sign-in). Signed into the wrong account: Sign out
 		-- is on the look, one step back.
 		-- (Welcoming someone who already had Zeron, there's no look to go back to, and

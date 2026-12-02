@@ -463,8 +463,8 @@ mod versioned {
                 names.sort();
                 names
             };
-            // The engine's own later tidy, as this platform has it.
-            let kept = if self.platform == Some("cloud") { 0 } else { 1 };
+            // The engine's own later tidy: it keeps the version before.
+            let kept = 1;
             let record = self.record();
             let abandoned = matches!(record.phase, Phase::RolledBack | Phase::Failed)
                 .then_some(record.target.as_str());
@@ -477,36 +477,27 @@ mod versioned {
         }
     }
 
-    /// Every version a machine ever ran used to stay on its disk. A Cloud machine's
-    /// disk is copied back in on every wake, with all of it read in beside the
-    /// engine that's starting, so each one kept slowed every wake after.
+    /// Every version a machine ever ran used to stay on its disk. A settled
+    /// update keeps the version before, to go back to by hand.
     #[test]
-    fn a_settled_update_keeps_the_version_before_except_on_cloud() {
-        for (platform, expected) in [
-            (None, &["1.0.0", "2.0.0", "current"][..]),
-            (Some("cloud"), &["2.0.0", "current"][..]),
-        ] {
-            let mut rig = Rig::new("ok");
-            rig.platform = platform;
-            rig.install_old(&["0.8.0", "0.9.0"]);
-            // The engine `zeron headless` runs, as the release ships it.
-            for version in ["1.0.0", "2.0.0"] {
-                std::fs::write(rig.app.join(version).join("zeron-engine"), "desktop").unwrap();
-            }
-            let id = rig.request(Rig::service(), 60);
-            rig.run_until_settled();
-            rig.assert_updated(&id);
-            rig.app_settles_to(expected);
-            // Kept everywhere, Cloud too: `zeron headless` runs it (a Cloud
-            // machine once left it out, and never came online).
-            assert!(rig.app.join("2.0.0/zeron-engine").exists(), "platform {platform:?}");
+    fn a_settled_update_keeps_the_version_before() {
+        let rig = Rig::new("ok");
+        rig.install_old(&["0.8.0", "0.9.0"]);
+        // The engine `zeron headless` runs, as the release ships it.
+        for version in ["1.0.0", "2.0.0"] {
+            std::fs::write(rig.app.join(version).join("zeron-engine"), "desktop").unwrap();
         }
+        let id = rig.request(Rig::service(), 60);
+        rig.run_until_settled();
+        rig.assert_updated(&id);
+        rig.app_settles_to(&["1.0.0", "2.0.0", "current"]);
+        // Kept: `zeron headless` runs it.
+        assert!(rig.app.join("2.0.0/zeron-engine").exists());
     }
 
     #[test]
     fn a_release_it_went_back_from_is_removed() {
-        let mut rig = Rig::new("exit-1");
-        rig.platform = Some("cloud");
+        let rig = Rig::new("exit-1");
         let id = rig.request(Rig::service(), 60);
         rig.run_until_settled();
         rig.assert_back_on_the_old_version(&id, Phase::RolledBack);
@@ -516,15 +507,14 @@ mod versioned {
     /// Machines that piled versions up before this get tidied on their next start.
     #[test]
     fn a_start_after_a_settled_update_removes_what_piled_up() {
-        let mut rig = Rig::new("ok");
-        rig.platform = Some("cloud");
+        let rig = Rig::new("ok");
         let id = rig.request(Rig::service(), 60);
         rig.run_until_settled();
         rig.assert_updated(&id);
-        rig.app_settles_to(&["2.0.0", "current"]);
+        rig.app_settles_to(&["1.0.0", "2.0.0", "current"]);
         rig.install_old(&["0.8.0", "1.0.0"]);
         rig.start(None);
-        rig.app_settles_to(&["2.0.0", "current"]);
+        rig.app_settles_to(&["1.0.0", "2.0.0", "current"]);
     }
 
     /// A wake updates before it answers. A bad release's rollback has to end with

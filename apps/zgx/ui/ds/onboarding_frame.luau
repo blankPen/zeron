@@ -37,8 +37,8 @@ local HEADER, HEADER_GAP = 20, 28
 -- step's title starts, scrolling or not.
 local LEAD = 12
 -- A step's title's top, from the window's: the title bar's strip, the
--- header slot and its room, and the lead (a step drawn by hand, Your
--- card's, stands its title here too).
+-- header slot and its room, and the lead (a step drawn by hand stands its
+-- title here too).
 M.TITLE_TOP = M.TITLEBAR + HEADER + HEADER_GAP + LEAD
 
 -- The window's content. Frosted, the window's glass shows through the
@@ -47,8 +47,8 @@ M.TITLE_TOP = M.TITLEBAR + HEADER + HEADER_GAP + LEAD
 -- for the window drawn somewhere with no glass under it: the intro's), and
 -- it eases to frosted once that lets go. Everything in it wears the app's
 -- accent (ds.look). The title bar's strip lies over
--- everything, last, so whatever runs under it (a wall of cards) never takes
--- the drag from it. `steps` draws the dots once, in the header slot's
+-- everything, last, so whatever runs under it (a screen's own content) never
+-- takes the drag from it. `steps` draws the dots once, in the header slot's
 -- place, over whatever screen stands there: they stay put as the screens
 -- change under them, and only their own spring moves (a screen's own dots
 -- would come and go with it). `current` is nil on a step without dots.
@@ -156,7 +156,7 @@ export type StepProps = {
 	-- its own), rather than its title at every step's place.
 	center: boolean?,
 	-- In the footer's middle, centred on the window whatever stands at its
-	-- ends (Your card's ways to share it).
+	-- ends (a step's own ways on).
 	middle: Node?,
 	top: boolean?,
 	[number]: Child,
@@ -260,8 +260,8 @@ function M.Step(props: StepProps): Node
 			table.unpack(kids),
 		}
 	end
-	-- (Relative: what a step lays over itself, Your card's stage, stands
-	-- on the step, not the frame, so it goes with the step as it leaves.)
+	-- (Relative: what a step lays over itself stands on the step, not the
+	-- frame, so it goes with the step as it leaves.)
 	return ui.column {
 		w_full = true,
 		h_full = true,
@@ -273,8 +273,8 @@ function M.Step(props: StepProps): Node
 	}
 end
 
--- A step whose content can outgrow the window (Your agents, Choose an
--- organization): its words and its content scroll together, between the
+-- A step whose content can outgrow the window (Your agents): its words
+-- and its content scroll together, between the
 -- top that holds still (the title bar's strip, the dots, and the room under
 -- them every step leaves) and the footer, so the content has the window's
 -- whole height. There's no bar: the top stands on the window's own surface,
@@ -714,8 +714,8 @@ function M.Back(props: { on_click: (() -> ())? }): Node
 	}
 end
 
--- A step that lists cards (Your agents, Choose an organization): its
--- measure, the real setup's column (onboarding.rs COLUMN_WIDTH).
+-- A step that lists cards (Your agents): its measure, the real setup's
+-- column (onboarding.rs COLUMN_WIDTH).
 M.LIST_MEASURE = 560
 
 -- A line of setup's summary (You're all set): what it is at the left,
@@ -739,7 +739,7 @@ end
 -- step that lists instead. `body` may be a function (a line that says what
 -- went wrong, in its own `tone`).
 export type FormProps = {
-	-- (A function for words that change: an organization's name.)
+	-- (A function for words that change, as a step's title may.)
 	title: string | Message | () -> string,
 	body: (string | Message | () -> string)?,
 	tone: (string | () -> string)?,

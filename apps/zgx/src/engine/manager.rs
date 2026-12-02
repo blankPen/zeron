@@ -416,8 +416,8 @@ fn spawn(config: &Config, bin: &Path) -> std::io::Result<()> {
 }
 
 /// Whether the engine has to start again to follow its session: signed in
-/// (or choosing an organization) while its workspace is still the local
-/// one it opened signed out, unless this device keeps its chats local; or
+/// while its workspace is still the local one it opened signed out, unless
+/// this device keeps its chats local; or
 /// synced while it now keeps them local.
 pub fn needs_restart(scope: Option<&str>, signed_in: bool, keep_local: bool) -> bool {
     signed_in

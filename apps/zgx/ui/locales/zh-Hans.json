@@ -204,14 +204,6 @@
     "account_row": {
       "settings": "设置"
     },
-    "card_actions": {
-      "share_x": "分享到 X",
-      "shared": "已分享",
-      "copy_link": "拷贝链接",
-      "copied": "已拷贝",
-      "save_image": "保存图像",
-      "group": "分享你的名片"
-    },
     "file_viewer": {
       "status": {
         "modified": "已修改",
@@ -364,11 +356,6 @@
     },
     "layout": {
       "breadcrumbs": "路径导航"
-    },
-    "org_list": {
-      "invited": "{from}邀请了你",
-      "decline": "拒绝",
-      "accept": "接受"
     },
     "title_bar": {
       "toggle_sidebar": "切换侧边栏",
@@ -541,23 +528,6 @@
       "files_match": "{total} 个文件中有 {n} 个匹配",
       "filter": "筛选文件"
     },
-    "github_block": {
-      "connecting": "正在连接 GitHub",
-      "contacting": "正在联系 GitHub…",
-      "waiting": "等待你在 GitHub 上批准…",
-      "expired": "代码在批准前已过期。",
-      "not_connected": "未连接",
-      "connect": "连接",
-      "disconnect": "断开连接",
-      "copy_code": "拷贝 GitHub 代码 {code}",
-      "enter_code": "在 GitHub 上输入此代码",
-      "approve": "在 GitHub 上批准 Zeron。此页面会自动继续。",
-      "open_github": "打开 GitHub",
-      "repositories": "{n, plural, other {# 个仓库}}",
-      "no_repositories": "尚未选择仓库",
-      "and_more": "{first}及另外 {n} 个",
-      "choose": "在 GitHub 上选择"
-    },
     "lightbox": {
       "image_copied": "已拷贝图像",
       "copy_failed": "无法拷贝图像",
@@ -610,13 +580,6 @@
         "worktree_hint": "拥有独立分支的隔离副本。"
       },
       "work_in": "工作位置",
-      "reach": {
-        "label": "访问范围",
-        "devices": "所有设备",
-        "devices_hint": "可与你的其他设备协作：访问它们的对话，并在其上运行命令。",
-        "isolated": "隔离",
-        "isolated_hint": "仅限其自身的机器及其启动的对话。"
-      },
       "project": {
         "label": "项目",
         "search": "搜索项目…",
@@ -952,7 +915,6 @@
       "use_reset": "使用一次重置",
       "connect": "连接 {name} 账户",
       "add_account": "添加账户",
-      "how_it_signs_in": "在 Cloud 上如何登录",
       "signing_in_to": "正在登录 {name}",
       "signing_in_hint": "等待你在浏览器中完成操作。切换账户前不会更改任何内容。",
       "signing_in": "正在登录",
@@ -1193,7 +1155,7 @@
       "keep_chats_local": {
         "label": "将对话保留在此设备上",
         "description": "保持登录，但此设备的对话、对话列表和项目不会同步到 Zeron 的服务器。你的其他设备看不到它们，此设备也看不到其他设备的。切换时 Zeron 会重启其引擎。",
-        "terms": "同步 本地 离线 隐私 服务器 云端 上传 对话 记录 设备 sync synced local only offline private privacy server cloud upload chats transcripts devices"
+        "terms": "同步 本地 离线 隐私 服务器 上传 对话 记录 设备 sync synced local only offline private privacy server upload chats transcripts devices"
       },
       "links_in": {
         "external": "默认浏览器。",
@@ -1225,7 +1187,6 @@
       "commit_credit": {
         "label": "在提交中注明 Zeron",
         "terms": "共同作者 署名 机器人 提交消息 co-author coauthor attribution bot commit message",
-        "cloud": "Cloud 始终启用",
         "on": "智能体的提交会将 zeronsh[bot] 添加为共同作者"
       },
       "keep_running": {
@@ -1598,7 +1559,6 @@
         "off_note": "不检查新版本。"
       },
       "dialog_body": "位于 {device}。更改立即生效。",
-      "dialog_body_cloud": "适用于所有云端对话，无论由哪台机器运行。更改立即生效。",
       "done": "完成",
       "updates": "更新",
       "description": "设备上的编码智能体及其登录账户。",
@@ -1694,8 +1654,6 @@
         "remove_row_description": "使用过它的对话会保留。"
       },
       "couldnt_switch": "无法切换账户",
-      "cloud": "云端",
-      "cloud_key_kept": "保存在 Zeron 的保管库中供 Cloud 使用，绝不存放在这台 Mac 上。每台 Cloud 机器从下一轮起，在未使用登录的地方使用它。",
       "zeron_mcp_only": {
         "label": "仅使用 Zeron 的 MCP 服务器",
         "description": "隐藏 {name} 自带的 MCP 服务器和连接器，让它只使用「设置 → MCP」中的服务器，避免重复和多余的 token。",
@@ -1757,7 +1715,6 @@
       },
       "find": "查找项目",
       "add": "添加项目",
-      "cloud": "Cloud",
       "device_gone": "已移除的设备",
       "its_device": "其设备",
       "sessions": "{n, plural, other {# 个会话}}",
@@ -1786,72 +1743,6 @@
       "nothing_found": "没有匹配的项目",
       "nothing_found_body": "试试其他名称或文件夹。",
       "offline_title": "无法显示你的项目"
-    },
-    "members": {
-      "title": "成员",
-      "terms": "组织 团队 人员 工作区 席位 organization team people workspace seats",
-      "org_section": "组织",
-      "org_name": {
-        "label": "组织名称",
-        "terms": "重命名 团队 工作区 rename team workspace"
-      },
-      "people": {
-        "label": "成员",
-        "terms": "人员 团队 角色 管理员 移除 people team roles admin remove"
-      },
-      "invite": {
-        "label": "邀请",
-        "terms": "邀请 添加 团队成员 电子邮件 invite add teammates email"
-      },
-      "invitations": {
-        "label": "邀请",
-        "terms": "待处理 重新发送 撤销 邀请 pending resend revoke invites",
-        "description": "每份邀请在被接受或过期前一直有效。"
-      },
-      "admin": "管理员",
-      "member": "成员",
-      "someone": "某人",
-      "more_for": "{name}的更多选项",
-      "you": "你",
-      "role_of": "{name}的角色",
-      "remove_from_org": "从组织中移除",
-      "invited_on": "邀请于 {day} · 成员",
-      "invited": "已邀请 · 成员",
-      "expired": "已过期",
-      "resend": "重新发送",
-      "revoke": "撤销",
-      "couldnt_load": "无法载入成员",
-      "couldnt_load_body": "团队的访问权限未更改。",
-      "nobody": "没有此名称的成员",
-      "nobody_admin": "请检查拼写，或邀请他们。",
-      "nobody_member": "请检查拼写。",
-      "invite_someone": "邀请成员",
-      "bad_address": "有一个地址似乎有误。",
-      "sent": "{n, plural, other {已发送 # 份邀请}}",
-      "sent_body": "他们会收到 Zeron 发来的电子邮件。",
-      "exists_one": "已是成员或已受邀。",
-      "exists_many": "这些人已是成员或已受邀。",
-      "some_failed": "部分邀请未能发送。请检查后重试。",
-      "remove_name": "移除 {name}？",
-      "remove_them": "移除此成员？",
-      "remove_body": "此成员将立即失去对组织的访问权限。他们发起的对话会保留在团队中。",
-      "remove": "移除",
-      "invite_to": "邀请加入 {org}",
-      "invite_teammates": "邀请团队成员",
-      "invite_body": "他们加入后将成为成员，并各自收到 Zeron 发来的电子邮件。",
-      "send_invites": "发送邀请",
-      "addresses": "电子邮件地址",
-      "addresses_hint": "按 Enter 或输入逗号添加下一个地址。",
-      "couldnt_load_org": "无法载入你的组织",
-      "couldnt_load_org_body": "请检查连接，然后重试。",
-      "no_org": "暂无组织",
-      "no_org_body": "重新登录以创建或加入组织。",
-      "name": "名称",
-      "name_admin": "组织中所有人看到的名称。",
-      "name_member": "只有管理员可以重命名。",
-      "everyone_in": "{org}中的所有成员及其在此可执行的操作。",
-      "everyone": "组织中的所有成员。",
-      "find": "查找成员"
     },
     "about": {
       "title": "关于与更新",
@@ -1964,8 +1855,6 @@
       "delete_all": "全部删除",
       "delete_all_title": "删除所有已归档的会话？",
       "sessions": "{n, plural, other {# 个已归档的会话}}",
-      "its_machine": "及其 Cloud 机器",
-      "machines": "{n, plural, other {，以及 # 台 Cloud 机器，}}",
       "delete_all_body": "{what}将被永久删除。此操作无法撤销。",
       "couldnt_delete": "{n, plural, other {有 # 个已归档的会话无法删除。请重试。}}",
       "show_more": "显示更多"
@@ -1976,9 +1865,7 @@
       "group": {
         "personal": "个人",
         "devices": "设备",
-        "organization": "组织",
         "workspace": "工作区",
-        "cloud": "Cloud",
         "customize": "自定义",
         "plugins": "插件",
         "browser": "浏览器"
@@ -1986,179 +1873,21 @@
     },
     "store": {
       "says": {
-        "refused": "只有组织管理员才能执行此操作。",
-        "self": "无法在此更改你自己的成员身份。",
         "not_found": "该项目已不存在。",
         "invalid": "内容似乎有误。",
         "too_large": "图片太大。请尝试较小的图片。",
-        "last_admin": "你是组织中唯一的管理员。请先将其他人设为管理员。",
-        "busy": "你的组织中有人正在更改角色。请稍后再试。",
         "try_again": "暂时无法删除你的账户，所有内容均未删除。请稍后再试。",
         "timed_out": "重新登录超时，所有内容均未删除。请重试。"
       },
       "couldnt_save_name": "无法保存你的名称",
-      "couldnt_rename_org": "无法重命名组织",
-      "couldnt_remove": "无法移除 {name}",
-      "couldnt_remove_them": "无法移除该成员",
-      "couldnt_change_role": "无法更改其角色",
-      "couldnt_revoke": "无法撤销邀请",
-      "invitation_resent": "已重新发送邀请",
-      "couldnt_resend": "无法重新发送邀请",
       "couldnt_save_title": "无法保存你的职位",
       "couldnt_change_photo": "无法更改你的头像",
       "couldnt_remove_photo": "无法移除你的头像"
     },
-    "cloud": {
-      "title": "Cloud",
-      "terms": "云 沙盒 远程 机器 运行 智能体 仓库 用量 额度 cloud sandboxes remote machines run agents github repositories usage credits",
-      "description": "让智能体在各自的机器上处理你的 GitHub 仓库。",
-      "credit": "{number} 额度",
-      "credits": "{number} 额度",
-      "range": {
-        "7d": "过去 7 天",
-        "30d": "过去 30 天",
-        "month": "本月",
-        "last_month": "上个月",
-        "90d": "过去 90 天"
-      },
-      "bar": {
-        "label": "{day}，{credits}",
-        "tooltip": "{day} · {credits}"
-      },
-      "usage": {
-        "title": "用量",
-        "terms": "额度 已使用 消耗 分钟 图表 天 范围 credits used spent minutes chart days range",
-        "description": "Cloud 对话使用的额度。1 额度相当于小型机器运行 1 分钟。",
-        "used": "已使用 {credits}",
-        "reading": "正在读取用量…",
-        "failed": "无法读取用量。Zeron 连接到 Cloud 后将显示。",
-        "out": "额度已用完。请在账单中添加额度。",
-        "left": "剩余 {credits}",
-        "range_name": "用量范围"
-      },
-      "github": {
-        "terms": "连接 断开连接 账户 克隆 推送 connect disconnect account clone push 其他账户 重新连接 组织 another reconnect organization login",
-        "description": "Cloud 对话通过 GitHub 克隆你的仓库并推送其分支。",
-        "connected": "已连接",
-        "needs_reconnect": "需要重新连接",
-        "needs_reconnect_description": "使用此账户的对话在重新连接前无法推送。",
-        "reconnect": "重新连接",
-        "disconnect": "断开连接",
-        "another": "其他 GitHub 账户",
-        "another_description": "例如工作账户和个人账户。每个账户都会带来它能访问的仓库。",
-        "another_action": "连接其他账户",
-        "another_hint": "GitHub 会连接浏览器当前登录的账户。如需连接其他账户，请先在 github.com 上切换账户。",
-        "already_title": "{login} 已连接",
-        "already_body": "GitHub 连接了浏览器当前登录的账户。请在 github.com 上切换账户后再次连接。",
-        "install": "其他账户或组织",
-        "install_description": "在那里安装 Zeron 应用，或更改它可访问的仓库。GitHub 会列出浏览器当前账户可以安装的位置。",
-        "forget_title": "断开 {login} 的连接？",
-        "forget_body": "使用此账户的对话会停止并显示提示，直到你重新连接它。其他对话继续使用各自的账户。新对话将使用其余账户。"
-      },
-      "repos": {
-        "title": "仓库",
-        "terms": "仓库 选择 GitHub App 安装 私有 repos choose github app install private",
-        "description": "这些仓库上的项目可以在 Cloud 上运行。请在 GitHub 上选择。",
-        "refresh": "再次检查仓库",
-        "checking": "正在检查仓库…",
-        "none": "暂无仓库",
-        "none_description": "选择 Cloud 对话可以打开的仓库。",
-        "choose": "在 GitHub 上选择",
-        "private": "私有",
-        "more": "及另外 {n} 个"
-      },
-      "unreachable": {
-        "title": "无法检查 Cloud",
-        "outdated": "此版本的 Zeron 尚无法管理 Cloud。请在“关于”中更新。",
-        "failed": "Zeron 无法连接到 Cloud。请稍后重试。"
-      },
-      "attention": {
-        "title": "Cloud 需要处理",
-        "failed": "Cloud 出错了。"
-      },
-      "machine": {
-        "title": "默认机器",
-        "terms": "machine size vcpu memory disk credits rate xlarge large small standard 机器 规格 内存 磁盘 额度",
-        "description": "新 Cloud 对话使用的规格。更大的机器消耗额度更快。",
-        "failed": "无法更改默认机器。请稍后再试。"
-      },
-      "reach": {
-        "title": "新对话的访问范围",
-        "terms": "reach access devices isolated isolate remote commands security 访问 范围 设备 隔离 命令 安全",
-        "description": "新的 Cloud 对话是否可与你的其他设备协作（访问它们的对话并在其上运行命令），还是仅限于其自身的机器。你可以在每个对话的输入框中单独更改。",
-        "failed": "无法更改新 Cloud 对话的访问范围。请稍后再试。"
-      }
-    },
-    "billing": {
-      "title": "账单",
-      "terms": "账单 付款 额度 套餐 订阅 购买 发票 billing payment stripe credits plan subscription purchase invoice",
-      "description": "额度用于运行你的 Cloud 对话。",
-      "hours": "小型机器约 {n} 小时",
-      "try_later": "请稍后重试。",
-      "changed": {
-        "plan": "你使用的是 {plan}：每月 {credits}",
-        "ended": "你的套餐已结束",
-        "wont_renew": "你的套餐将不再续订",
-        "will_renew": "你的套餐将续订",
-        "added": "已添加 {credits}"
-      },
-      "plan_line": {
-        "past_due": "上次付款未成功。请更新银行卡以保留套餐。",
-        "ends": "于 {date} 结束。在此之前可继续使用套餐额度。",
-        "renews": "于 {date} 续订。"
-      },
-      "stripe_failed": "无法打开 Stripe 页面",
-      "credits": {
-        "title": "额度",
-        "terms": "余额 剩余 每月 额外 小时 balance left remaining monthly extra hours",
-        "description": "Cloud 对话可使用的额度。1 额度相当于小型机器运行 1 分钟。",
-        "none": "选择套餐或购买额度以运行 Cloud 对话。",
-        "unit": "{n, plural, other {额度}}",
-        "split": "套餐额度 {plan}，额外额度 {extra}",
-        "plan_label": "套餐额度",
-        "no_plan": "暂无套餐。请在下方选择。",
-        "of_resets": "总计 {total} · {date}重置",
-        "of": "总计 {total}",
-        "extra_label": "额外额度",
-        "extra_description": "永不过期。套餐额度用完后使用。"
-      },
-      "plan": {
-        "title": "套餐",
-        "terms": "订阅 基础 专业 最高级 每月 价格 管理 取消 续订 subscription subscribe base pro max monthly price manage cancel renew",
-        "description": "套餐额度每月发放，月底到期。",
-        "current_plan": "当前套餐",
-        "switch": "切换",
-        "choose": "选择 {plan}",
-        "card_name": "{plan} 套餐",
-        "current": "当前",
-        "per_month": "/ 每月",
-        "a_month": "每月 {credits}",
-        "current_row": "{plan} · 每月 {price}",
-        "manage": "管理订阅"
-      },
-      "extra": {
-        "title": "额外额度",
-        "terms": "购买 额度包 充值 永不过期 buy purchase packs top up never expire",
-        "description": "一次购买，永不过期，套餐额度用完后使用。",
-        "packs": "{n, plural, other {# 个额度包}} · {hours}",
-        "packs_name": "额度包",
-        "buy": "以 {price} 购买"
-      },
-      "load_failed": "无法载入账单",
-      "unavailable": {
-        "title": "目前无法在此购买套餐和额度",
-        "body": "你的额度仍会显示在此处。"
-      },
-      "pending": {
-        "title": "在浏览器中完成",
-        "body": "完成后此页面会更新。"
-      }
-    },
     "profile": {
       "title": "账户",
-      "terms": "账户 个人资料 你 我 卡片 会员 登录 account profile you me card member sign in",
-      "description_org": "你在 {org} 中向所有人展示的资料。",
-      "description_team": "你向团队展示的资料。",
+      "description": "你的账户，以及你在 Zeron 中的样子。",
+      "terms": "账户 资料 你 我 登录",
       "photo": {
         "label": "头像",
         "terms": "头像 照片 图片 avatar picture image",
@@ -2181,8 +1910,8 @@
       "name": {
         "label": "名称",
         "terms": "显示名称 名字 姓氏 重命名 display name first last rename",
-        "description": "团队成员对你的称呼，会显示在会员卡上。",
-        "empty": "请填写名称，方便团队成员称呼你。",
+        "description": "你在 Zeron 里的称呼。",
+        "empty": "请填写一个称呼。",
         "too_long": "名称太长。"
       },
       "job_title": {
@@ -2194,22 +1923,15 @@
       },
       "username": {
         "label": "用户名",
-        "terms": "用户名 会员卡 地址 领取 handle card address claim",
-        "not_chosen": "尚未选择。你的会员卡需要一个用户名。"
+        "terms": "用户名 地址 认领",
+        "not_chosen": "尚未选择。"
       },
       "email": {
         "label": "登录身份",
-        "terms": "电子邮件 地址 邮件 账户 组织 同步 email address mail account organization sync",
+        "terms": "邮箱 地址 邮件 账户 同步",
         "not_signed_in": "未登录",
         "local": "会话保留在此电脑上。",
-        "org": "属于 {org}。你的会话会在所有设备间同步。",
         "sync": "你的会话会在所有设备间同步。"
-      },
-      "card": {
-        "label": "会员卡",
-        "terms": "分享 拷贝 链接 share copy link x twitter",
-        "share_text": "刚刚领取了我的 Zeron 会员卡",
-        "none": "暂无会员卡"
       },
       "devices": {
         "label": "已登录的设备",
@@ -2228,32 +1950,21 @@
         "label": "删除账户",
         "terms": "移除 关闭 账户 抹掉 永久 remove close account erase forever",
         "busy": "正在删除你的账户…",
-        "description": "永久删除你的账户、会员卡和组织成员身份。",
+        "description": "永久删除你的账户及其中的所有内容。",
         "failed": "无法删除你的账户",
         "confirm_title": "删除你的账户？",
-        "confirm_body_org": "你将离开 {org}，并在所有设备上退出登录。你的会员卡地址将停用。此操作无法撤销。你需要重新登录以确认是你本人。",
-        "confirm_body": "你将在所有设备上退出登录。你的会员卡地址将停用。此操作无法撤销。你需要重新登录以确认是你本人。",
+        "confirm_body": "你将在所有设备上退出登录。此操作无法撤销。你需要重新登录以确认是你本人。",
         "step_up": {
           "title": "要删除你的账户，请重新登录",
           "body": "请在浏览器中完成登录。登录后，你的账户将立即被删除。"
         }
-      },
-      "claim": {
-        "open": "领取用户名",
-        "title": "领取用户名",
-        "body": "你的会员卡地址。只能选择一次，将永久属于你。",
-        "confirm": "领取",
-        "placeholder": "yourname",
-        "invalid": "3 到 20 个字母、数字、_ 或 -。"
       },
       "save": "保存更改",
       "signed_out": {
         "description": "登录后在 Zeron 中展示真实的你。",
         "yours": "登录后即可拥有",
         "name": "你的名称和头像",
-        "name_description": "让团队成员在你分享的每个对话旁看到你。",
-        "card": "你的会员卡",
-        "card_description": "按加入时间编号，拥有专属地址。",
+        "name_description": "在每个对话旁显示的你。",
         "sessions": "随处可用的会话",
         "sessions_description": "在手机或另一台电脑上接着聊。",
         "sign_in": "登录"
@@ -2428,7 +2139,7 @@
     "mcp": {
       "title": "MCP",
       "terms": "mcp 服务器 模型上下文协议 工具 连接器 集成 oauth 保险库 linear notion sentry stripe vercel",
-      "description_synced": "你的智能体可在每个对话、任何提供方中使用这些工具。登录信息通过 Zeron Vault 同步到你的设备和 Cloud。",
+      "description_synced": "你的智能体可在每个对话、任何提供方中使用这些工具。登录信息通过 Zeron Vault 同步到你的设备。",
       "description_local": "你的智能体可在每个对话、任何提供方中使用这些工具。仅保存在此设备上；登录 Zeron 即可同步到你的其他设备。",
       "servers": {
         "title": "你的服务器",
@@ -2525,7 +2236,7 @@
         "env_kept": "已保存：{keys}。输入的变量将替换它们。",
         "local_note": "本地命令仅在此电脑上运行，不会同步。",
         "sync": "同步到你的设备",
-        "sync_description": "将此服务器及其登录信息保存在 Zeron Vault 中，供你的其他设备和 Cloud 使用。",
+        "sync_description": "将此服务器及其登录信息保存在 Zeron Vault 中，供你的其他设备使用。",
         "save": "保存",
         "add": "添加服务器",
         "error_name": "请为服务器命名。",
@@ -2900,24 +2611,7 @@
       "search_devices": "搜索设备…",
       "no_devices": "未找到设备",
       "no_devices_hint": "试试其他设备名称。",
-      "cloud": "Cloud",
-      "cloud_hint": "你的 GitHub 仓库",
-      "cloud_title": "Cloud",
-      "search_repos": "搜索仓库…",
-      "loading_repos": "正在加载你的仓库…",
-      "no_repos": "没有找到仓库",
-      "no_repos_hint": "Cloud 会列出 Zeron GitHub 应用可以访问的仓库。可在“设置 → Cloud”中添加更多。",
-      "no_repos_yet": "还没有仓库",
-      "choose_repos": "在“设置 → Cloud”中选择仓库",
-      "github_not_connected": "尚未连接 GitHub",
-      "connect_github": "在“设置 → Cloud”中连接 GitHub",
-      "repos_failed": "无法加载你的仓库",
-      "repos_failed_hint": "返回并再次选择 Cloud以重试。",
-      "repos_offline": "现在无法连接 Zeron",
-      "private": "私有",
-      "on_device": "在 {device} 上",
-      "from_github": "来自 GitHub",
-      "add_cloud_project": "添加项目"
+      "on_device": "在 {device} 上"
     },
     "updates": {
       "available": "有可用更新",
@@ -2997,8 +2691,7 @@
       "title": "欢迎使用\nZeron",
       "lines": {
         "phone": "在手机上接着聊。",
-        "machines": "在你的任意设备上运行智能体。",
-        "cloud": "将对话交给 Zeron Cloud，放心去忙别的。"
+        "machines": "在你的任意设备上运行智能体。"
       },
       "waiting": "请在浏览器中完成登录。",
       "failed": "无法登录。未进行任何更改。",
@@ -3013,13 +2706,6 @@
     },
     "done": {
       "owner": "所有者",
-      "member": "成员",
-      "who": {
-        "two": "{a}和{b}",
-        "more": "{a}、{b}和另外 {n} 人"
-      },
-      "invites_sent": "{n, plural, other {已发送 # 份邀请}}",
-      "invites_join": "{n, plural, other {{who}接受邀请后将成为成员。}}",
       "synced": {
         "label": "对话保持同步",
         "description": "你的对话和智能体会在所有设备间同步。"
@@ -3028,43 +2714,9 @@
         "label": "对话保留在此电脑上",
         "description": "随时登录，将对话同步到其他设备。"
       },
-      "open_org": "打开{org}",
       "open_zeron": "打开 Zeron",
-      "title_org": "{org}已准备就绪",
       "title": "一切就绪",
-      "body": "以下是已完成的设置。",
-      "body_owner": "你是所有者。以下是已完成的设置。",
-      "body_member": "你是成员。以下是已完成的设置。"
-    },
-    "github": {
-      "title": "连接 GitHub",
-      "body": "Cloud 智能体在各自的设备上处理你的仓库。连接 GitHub 后，它们便可克隆和推送。"
-    },
-    "org": {
-      "creating": "正在创建",
-      "title": "为组织命名",
-      "failed": "无法创建 {name}。未保存任何内容。",
-      "body": "团队成员加入时会看到此名称。",
-      "field": "组织名称",
-      "placeholder": "你的公司或团队"
-    },
-    "invite": {
-      "one_address": "一个地址",
-      "failed_one": "{why, select, invalid {Zeron 无法向 {who} 发送邀请。} exists {{who} 已加入或已受邀。} other {无法向 {who} 发送邀请。}}",
-      "failed_many": "{why, select, invalid {Zeron 无法向 {who} 发送邀请，另外 {n} 份邀请也未发送。} exists {{who} 已加入或已受邀，另外 {n} 份邀请未发送。} other {无法向 {who} 发送邀请，另外 {n} 份邀请也未发送。}}",
-      "nothing_sent": "未发送任何邀请。{says}",
-      "bad_addresses": "{n, plural, other {# 个地址似乎有误。}}",
-      "too_many": "每次最多 {max} 个。",
-      "invited_teammate": "受邀的团队成员",
-      "invited": "已邀请",
-      "sending": "正在发送",
-      "send_invites": "发送邀请",
-      "send_n": "{n, plural, other {发送 # 份邀请}}",
-      "title": "邀请团队成员",
-      "sent": "{n, plural, other {已发送 # 份邀请。他们会收到 Zeron 发来的电子邮件。}}",
-      "body": "你共享的对话和智能体会为所有人保持同步。",
-      "field": "电子邮件地址",
-      "hint": "按 Enter 或输入逗号添加下一个地址。他们加入后将成为成员。"
+      "body": "以下是已完成的设置。"
     },
     "username": {
       "checking_label": "正在检查用户名",
@@ -3080,14 +2732,10 @@
       "saving": "正在保存",
       "title": "领取你的用户名",
       "failed": "无法保存 @{name}。{says}未进行任何更改。",
-      "body": "这是你的名片地址，一经领取便永久属于你。",
+      "body": "这是你的地址，永久属于你。",
       "field": "用户名",
-      "placeholder": "用户名"
-    },
-    "card": {
-      "draft": "刚刚领取了我的 Zeron 名片",
-      "failed_title": "你的名片未能载入",
-      "failed_body": "{says}请稍后重试。"
+      "placeholder": "用户名",
+      "not_chosen": "尚未选择。"
     },
     "providers": {
       "title_install": "安装智能体",
@@ -3210,14 +2858,12 @@
         "offline": "设备离线",
         "offline_hint": "设备恢复连接后将显示其分支。",
         "error": "无法读取分支",
-        "error_cloud_hint": "GitHub 未响应。将使用仓库的默认分支。",
         "error_hint": "Git 未响应此项目的请求。",
         "none": "没有分支",
         "none_hint": "此项目的文件夹中还没有分支。"
       },
       "blocked": {
-        "project_gone": "该项目已不存在。请选择其他项目或不选择项目。",
-        "cloud_needs_project": "Cloud 对话需要在项目中运行。请选择 Cloud 可以打开的项目。"
+        "project_gone": "该项目已不存在。请选择其他项目或不选择项目。"
       }
     },
     "composer": {
@@ -3228,7 +2874,6 @@
       "edit_not_saved": "你的编辑未保存",
       "didnt_send": "消息未发送",
       "didnt_remove": "无法移除这条消息",
-      "starting_cloud": "正在启动 Cloud 设备…",
       "starting": "正在开始对话…",
       "didnt_start": "对话未能开始",
       "attach_files": "附加文件",
@@ -3262,96 +2907,9 @@
       "transcribing": "正在转写…",
       "starting": "正在启动…"
     },
-    "cloud_machine": {
-      "specs": "{vcpu} vCPU · {memory} GB 内存 · {disk} GB 磁盘",
-      "stage_clone": "正在克隆仓库",
-      "stage_branch": "正在检出分支",
-      "stage_start": "正在启动",
-      "asleep": "Cloud 机器已休眠——发送消息时会唤醒",
-      "wake": "唤醒",
-      "waking_stage": "正在唤醒 Cloud 机器——{stage}…",
-      "provisioning": "正在启动 Cloud 机器…",
-      "waking": "正在唤醒 Cloud 机器…",
-      "updating": "正在更新 Cloud 机器…",
-      "slow": "唤醒 Cloud 机器的时间比平常长…",
-      "restored_title": "此对话已从服务器副本恢复",
-      "restored_summary": "它的机器重建了对话副本",
-      "restored_body": "此对话的机器发现自己的对话副本已损坏，已从服务器副本重建。",
-      "stopping": "Cloud 机器正在休眠…",
-      "deleting": "正在删除 Cloud 机器…",
-      "too_small": "这个规格放不下此对话的文件。请选择更大的规格。",
-      "offline": "你已离线。恢复连接后再试。",
-      "outdated": "此版本的 Zeron 无法唤醒 Cloud 机器。请在“关于”中更新。",
-      "wake_failed_title": "机器未能唤醒",
-      "wake_failed_body": "机器未能唤醒。请稍后再试。",
-      "expired_title": "机器上的文件已删除",
-      "expired_summary": "对话已保留",
-      "expired_body_on": "此对话的机器休眠过久，文件已被删除。对话已保留。新机器将从 {repo} 的同一分支重新开始，已推送的内容会一并恢复。",
-      "expired_body": "此对话的机器休眠过久，文件已被删除。对话已保留。新机器将从其仓库的同一分支重新开始，已推送的内容会一并恢复。",
-      "fresh": "启动新机器",
-      "blocked_title": "机器无法唤醒",
-      "blocked_summary": "需要 {needed} GB 磁盘",
-      "blocked_body": "此对话的机器无法唤醒：它需要 {needed} GB 磁盘。选择能容纳的规格，它就会在上面唤醒。",
-      "failed_title": "机器出错",
-      "failed_unknown": "机器上出了点问题。",
-      "retry": "重试",
-      "disk_title": "磁盘已用 {percent}%",
-      "disk_summary": "此对话的机器已用 {used} GB，共 {capacity} GB",
-      "disk_body": "此对话的机器已用 {used} GB，共 {capacity} GB。更大的规格能在用完之前留出空间。",
-      "disk_body_critical": "此对话的机器已用 {used} GB，共 {capacity} GB，用满后可能出错。更大的规格能留出空间。",
-      "expiring_title": "机器已休眠",
-      "expiring_summary": "文件将在 {days} 天后删除",
-      "expiring_body": "此对话的机器已休眠一段时间。除非唤醒，文件将在 {days} 天后删除；对话都会保留。",
-      "wake_now": "立即唤醒",
-      "holds": "容量 {gb} GB",
-      "current": "当前",
-      "after_turn": "本轮结束后",
-      "rate": "{rate} 额度",
-      "none_fit": "没有机器能容纳此对话需要的 {needs} GB。你可以在新对话中从已推送的内容继续；此对话及其文件保持不变。",
-      "none_bigger": "这已是最大的机器。删除文件才能腾出空间。",
-      "restart_note": "选择规格后，机器会连同文件在新规格上重启。",
-      "blocked_body_none": "此对话的机器无法唤醒：它需要 {needs} GB 磁盘。",
-      "new_chat": "开始新对话",
-      "wake_here": "在此唤醒",
-      "move_here": "迁移到此",
-      "cell_vcpu": "{n} vCPU",
-      "cell_memory": "{n} GB 内存",
-      "cell_disk": "{n} GB 磁盘",
-      "held_size_short": "等待选择规格",
-      "held_fresh_short": "等待新机器",
-      "held_size": "{n, plural, other {选择规格后将发送你的 # 条消息}}",
-      "held_fresh": "{n, plural, other {新机器启动后将发送你的 # 条消息}}",
-      "ago_minutes": "{n, plural, other {# 分钟前}}",
-      "ago_hours": "{n, plural, other {# 小时前}}",
-      "ago_days": "{n, plural, other {# 天前}}",
-      "queued_old_title": "{n, plural, other {# 条排队消息将在唤醒时发送}}",
-      "queued_old_summary": "排队于{ago}",
-      "queued_old_body": "排队于{ago}，此对话的机器一唤醒就会发送。不再需要的请先从队列中移除。",
-      "send_failed_title": "有一条消息未发送",
-      "store_full": "等待 Cloud 机器取走的文件太多。等其中一台取走后再试。",
-      "held_sending": "正在发送…",
-      "outbox_uploading": "正在上传…",
-      "outbox_failed": "未发送"
-    },
     "turn_state": {
       "interrupted": "已中断",
-      "waking": "正在唤醒 Cloud 机器…",
-      "updating": "正在更新 Cloud 机器…",
-      "expired": "已中断——Cloud 机器上的文件已删除",
-      "blocked": "已中断——Cloud 机器无法唤醒",
-      "failed": "已中断——Cloud 机器出错",
-      "asleep": "已中断——Cloud 机器已休眠",
-      "resuming": "正在恢复——唤醒 Cloud 机器…",
-      "resuming_updating": "正在恢复——更新 Cloud 机器…",
-      "slow": "唤醒 Cloud 机器的时间比平常长…",
-      "resuming_slow": "正在恢复——唤醒 Cloud 机器的时间比平常长…",
       "the_host": "它的电脑",
-      "starting": "正在启动 Cloud 机器…",
-      "waking_stage": "正在唤醒 Cloud 机器——{stage}…",
-      "stage_clone": "正在克隆仓库",
-      "stage_branch": "正在检出分支",
-      "setup_summary": "已设置 Cloud 机器",
-      "woke_summary": "已唤醒 Cloud 机器",
       "unreachable": "已中断——无法连接到{host}"
     },
     "delegates": {
@@ -3650,7 +3208,6 @@
         "already_claimed": "你已有用户名。",
         "not_ready": "你的账户仍在设置中。请稍后重试。",
         "rate_limited": "尝试次数过多。请等待一分钟后重试。",
-        "refused": "你无法访问此组织。",
         "failed": "出错了。"
       }
     },
@@ -3663,9 +3220,6 @@
         "expired": "你已退出登录。请重新登录以继续。",
         "failed": "登录未完成。请重试。"
       }
-    },
-    "cloud": {
-      "reach_not_changed": "无法更改此 Cloud 对话的访问范围。"
     }
   },
   "plugins": {

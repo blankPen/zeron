@@ -1,8 +1,10 @@
 package sh.zeron.android.core
 
 import android.app.Application
+import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
@@ -11,6 +13,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import sh.zeron.android.design.Appearance
 import sh.zeron.android.design.ThemeMode
 import kotlinx.coroutines.MainScope
@@ -71,8 +75,6 @@ data class LaunchOptions(
     val companion: String? = null,
     /** `--ez terminal-demo true`: the opened terminal types a short script. */
     val terminalDemo: Boolean = false,
-    /** `--ez cloud true`: offer Cloud in the demo (its pages read the demo's Cloud). */
-    val cloud: Boolean = false,
     val wallpaper: String? = null,
     val wallpaperEffect: String? = null,
     /** `--ez voice-preview true`: the scripted call (debuggable builds). */
@@ -193,7 +195,6 @@ class AppModel(private val app: Application) {
                     .putString("draft.harness", value.harness)
                     .putString("draft.model", value.model)
                     .putString("draft.effort", value.effort)
-                    .putBoolean("draft.cloud", value.cloud)
                     .apply()
             }
         }
@@ -204,7 +205,6 @@ class AppModel(private val app: Application) {
         harness = settings.getString("draft.harness", null) ?: "claude-code",
         model = settings.getString("draft.model", null),
         effort = settings.getString("draft.effort", null),
-        cloud = settings.getBoolean("draft.cloud", false),
     )
 
     var launch = LaunchOptions()
@@ -307,7 +307,6 @@ class AppModel(private val app: Application) {
             client.setNetworkOnline(networkPath.online)
             refreshWorkspace()
             client.preloadSessions()
-            cloud.refresh()
             backfillProfile()
             true
         } catch (e: Exception) {
@@ -411,7 +410,6 @@ class AppModel(private val app: Application) {
         endDeliveryHold()
         lastDeliveryActivity = 0L
         terminals.signOut()
-        cloud.reset()
         _client.value?.shutdown()
         _client.value = null
         _workspace.value = null
@@ -617,14 +615,8 @@ class AppModel(private val app: Application) {
 
     // ── companions (side chats, subagents, terminals) ──────────────────────
 
-    /** Cloud for this account (status, GitHub, agent logins, billing). */
-    val cloud = CloudStore(scope, { _client.value }, { refreshWorkspace() })
-
     /** Pages opened in the browser that hand back through a `zeron://` link. */
     val browser = BrowserReturns()
-
-    /** Cloud is offered here (the demo shows it with `--ez cloud true`). */
-    val cloudOffered: Boolean get() = if (isDemo) launch.cloud else cloud.available
 
     /** Every chat's terminals (shells on their hosts). */
     val terminals = TerminalStore(app) { _client.value }
@@ -716,35 +708,15 @@ class AppModel(private val app: Application) {
         drafts.save(chatId, if (draft.isEmpty()) text else draft + "\n" + text)
     }
 
-    /** A Cloud chat created whose first message didn't go out yet (key → chat). */
-    private var unsentCloudChat: Pair<String, String>? = null
-
-    /**
-     * A session on its own Cloud machine in `draft.projectId` (a Cloud
-     * project, or any project whose repository Cloud reaches): the edge mints
-     * the machine, then the first message is sent as usual — it waits in the
-     * chat until the machine is up.
-     */
-    suspend fun createCloudSession(draft: NewSessionDraft, text: String, attachments: List<uniffi.zeron_core.OutgoingAttachment>): String {
-        val client = _client.value ?: throw uniffi.zeron_core.CoreException.Closed()
-        val spaceId = draft.projectId ?: throw uniffi.zeron_core.CoreException.InvalidArgument("Choose a project")
-        val config = ChatConfig(draft.harness, draft.model, draft.effort, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
-        // A retry after a failed first send reuses that chat (and machine), while nothing it was made with changed.
-        val key = "$spaceId|${draft.branch.orEmpty()}|${draft.harness}|${draft.model.orEmpty()}"
-        val chatId = unsentCloudChat?.takeIf { it.first == key && client.sessionRow(it.second) != null }?.second
-            ?: client.createCloudSession(spaceId, config, draft.branch, null).also { unsentCloudChat = key to it }
-        client.openSession(chatId).send(SendRequest(text, attachments, null, BusyPolicy.QUEUE))
-        unsentCloudChat = null
-        noteDeliveryActivity()
-        refreshWorkspace()
-        return chatId
-    }
-
     /** Create the chat and send its first message. */
     fun createSession(draft: NewSessionDraft, text: String, attachments: List<uniffi.zeron_core.OutgoingAttachment> = emptyList()): String? {
         val client = _client.value ?: return null
+        // A draft saved by an older build may name a project that no longer
+        // exists here (a Cloud project): treat it as no project rather than
+        // sending the chat to a space the host will refuse.
+        val project = _workspace.value?.projects?.firstOrNull { it.id == draft.projectId && !it.isCloud }
         val target = when {
-            draft.projectId != null -> SessionTarget.Project(draft.projectId)
+            project != null -> SessionTarget.Project(project.id)
             draft.hostId != null -> SessionTarget.Projectless(draft.hostId)
             else -> return null
         }
@@ -752,7 +724,6 @@ class AppModel(private val app: Application) {
         return try {
             val chatId = client.createSession(NewSession(target, config, if (draft.worktree) null else draft.branch, null, null))
             val handle = client.openSession(chatId)
-            val project = _workspace.value?.projects?.firstOrNull { it.id == draft.projectId }
             val worktree = if (draft.worktree && project != null) WorktreeSpec(project.path, draft.branch ?: "HEAD", project.id) else null
             handle.send(SendRequest(text, attachments, worktree, BusyPolicy.QUEUE))
             noteDeliveryActivity()
@@ -806,6 +777,80 @@ data class NewSessionDraft(
     val effort: String? = null,
     val branch: String? = null,
     val worktree: Boolean = false,
-    /** Run on its own Cloud machine (a project whose repository Cloud reaches). */
-    val cloud: Boolean = false,
 )
+
+/** A user-facing line for a core call that failed. */
+fun exceptionMessage(e: Throwable): String = when (e) {
+    is uniffi.zeron_core.CoreException.Closed -> "You're signed out."
+    is uniffi.zeron_core.CoreException.NotFound -> e.reason
+    is uniffi.zeron_core.CoreException.InvalidArgument -> e.reason
+    is uniffi.zeron_core.CoreException.HostUnavailable -> e.reason
+    is uniffi.zeron_core.CoreException.Unsupported -> e.reason
+    is uniffi.zeron_core.CoreException.HostException -> e.reason
+    is uniffi.zeron_core.CoreException.Network -> e.reason
+    is uniffi.zeron_core.CoreException.Auth -> e.reason
+    is uniffi.zeron_core.CoreException.Storage -> e.reason
+    is uniffi.zeron_core.CoreException.NotImplemented -> e.reason
+    is uniffi.zeron_core.CoreException.Internal -> e.reason
+    else -> e.message ?: "Something went wrong."
+}
+
+/**
+ * Pages opened in the browser that come back through a `zeron://` link (a
+ * provider's sign-in on a device): tells a waiting flow whether the browser
+ * returned through its link or was just closed.
+ */
+class BrowserReturns {
+    /** `zeron://…` links the app was opened with (not the account callback). */
+    val links = MutableSharedFlow<Uri>(extraBufferCapacity = 8)
+    /** The app came back to the foreground. */
+    val resumes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** Open `url` in a Custom Tab. */
+    fun open(context: Context, url: String) {
+        androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(url))
+    }
+
+    /**
+     * Open `url` and wait until the user is back: true when the browser came
+     * back through a `zeron://<host>` link, false when it was closed (the
+     * app resumed with no link).
+     */
+    suspend fun browse(context: Context, url: String, host: String): Boolean = coroutineScope {
+        val returned = CompletableDeferred<Boolean>()
+        val link = launch { links.first { it.host == host }; returned.complete(true) }
+        val resume = launch {
+            resumes.first()
+            // The link (if any) is delivered just before the resume.
+            delay(900)
+            returned.complete(false)
+        }
+        open(context, url)
+        val result = returned.await()
+        link.cancel()
+        resume.cancel()
+        result
+    }
+
+    /** Like [browse], but also done when `finished` completes first (the server saw the sign-in). */
+    suspend fun <T> browseUntil(context: Context, url: String, host: String, finished: suspend () -> T): T? = coroutineScope {
+        val work = async { runCatching { finished() } }
+        val closed = async { !browse(context, url, host) }
+        // Wait for whichever lands first; a closed browser gives the server a moment to catch up.
+        while (!work.isCompleted && !closed.isCompleted) delay(100)
+        if (closed.isCompleted && closed.await() && !work.isCompleted) {
+            withTimeoutOrNull(4_000) { work.await() }?.getOrThrow() ?: run {
+                work.cancel()
+                null
+            }
+        } else {
+            closed.cancel()
+            work.await().getOrThrow()
+        }
+    }
+
+    companion object {
+        /** Where a provider sign-in sends the browser once it's done. */
+        const val SIGNED_IN = "zeron://signed-in"
+    }
+}

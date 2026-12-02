@@ -153,7 +153,7 @@ A `local:` or absent identity shares nothing: that folder keeps its own fields.
 A set writes `name` or `icon` to the look row and to the one space it was made on, in
 one batch. `RegistryDoc` decides what a space reads, per field: the newest clock among
 the look row and its copies' fields. So disagreements settle with no migration, and
-what an older engine or a Cloud runner (refused this kind, and not shown it) writes to
+what an older engine (refused this kind, and not shown it) writes to
 its own row still reaches copies on current engines. A field written by a row's
 creating upsert (same clock as `createdAt`) counts only if it says something: a null,
 or the folder's own name, is no choice. Older engines ignore the unknown kind and read

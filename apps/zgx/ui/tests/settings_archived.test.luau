@@ -1,11 +1,10 @@
 -- Settings → Archived (screens/settings/archived): the sessions put away,
 -- grouped by when each last moved and searched from one field; each row the
 -- sidebar's, restored or deleted from its corner or its menu; Delete all
--- asking once more, naming how many and the Cloud machines that go with
--- them, deleting only those still archived; the empty page; the header on
--- the cards' text edge, its Delete all at the title's end until the page
--- is narrow. On the shell in ui/shell_fixture.luau (`archived_days`: 37
--- sessions over the days, two on Cloud machines of their own).
+-- asking once more, naming how many, deleting only those still archived;
+-- the empty page; the header on the cards' text edge, its Delete all at
+-- the title's end until the page is narrow. On the shell in
+-- ui/shell_fixture.luau (`archived_days`: 37 sessions over the days).
 
 local PAGE = "#settings-page"
 local DELETE_ALL = `role:dialog "Delete all archived sessions?"`
@@ -54,7 +53,7 @@ test("sessions group by when they last moved, today first", function()
 	-- Each under its own: the latest today, the oldest earlier.
 	expect(app:has(`{PAGE} >> "Today" >> "Port the sidebar fold"`)).to_be(true)
 	expect(app:has(`{PAGE} >> "Yesterday" >> "Investigate memory spike"`)).to_be(true)
-	expect(app:has(`{PAGE} >> "This week" >> "Cloud machine warmup"`)).to_be(true)
+	expect(app:has(`{PAGE} >> "This week" >> "Machine warmup"`)).to_be(true)
 	-- (It stands far down the page: only what the page shows is built.)
 	local y = 0
 	while y < 3000 and not app:has(`{PAGE} >> "Earlier" >> "Audit the icon set"`) do
@@ -66,11 +65,10 @@ test("sessions group by when they last moved, today first", function()
 	expect(app:has(`{PAGE} >> "Today" >> "Audit the icon set"`)).to_be(false)
 	app:set_state("shell_settings_scroll", 0)
 	app:frames(10)
-	-- Where each ran: its project and computer; a Cloud machine's unnamed.
+	-- Where each ran: its project and computer.
 	expect(app:has(`{PAGE} >> "Atlas · MacBook Pro"`)).to_be(true)
 	expect(app:has(`{PAGE} >> "Borealis · devbox"`)).to_be(true)
 	expect(app:tree(row("Investigate memory spike"))).to_contain('"Atlas"')
-	expect(app:tree(row("Investigate memory spike"))).never.to_contain("cloud-")
 	-- The count in the header.
 	expect(app:has(`{PAGE} >> "37 sessions, hidden from the sidebar until restored."`)).to_be(true)
 end)
@@ -137,11 +135,11 @@ test("its menu opens it, restores it, or deletes it once asked", function()
 	expect(app:has(DELETE_ONE)).to_be(true)
 end)
 
-test("Delete all names how many and their Cloud machines, and deletes those still archived", function()
+test("Delete all names how many, and deletes those still archived", function()
 	local app = open()
 	app:click("#archived-delete-all")
 	app:frames(30)
-	expect(app:has(`{DELETE_ALL} >> "37 archived sessions, and 2 Cloud machines, will be permanently deleted. This can’t be undone."`)).to_be(
+	expect(app:has(`{DELETE_ALL} >> "37 archived sessions will be permanently deleted. This can’t be undone."`)).to_be(
 		true
 	)
 	-- One restored on another device meanwhile: it stays.
@@ -158,15 +156,6 @@ test("Delete all names how many and their Cloud machines, and deletes those stil
 	expect(n).to_be(36)
 	expect(app:has("#archived-empty")).to_be(true)
 	expect(app:has("#archived-delete-all")).to_be(false)
-end)
-
-test("Delete all's line for one session on Cloud", function()
-	local app = open("archived_one_cloud")
-	app:click("#archived-delete-all")
-	app:frames(30)
-	expect(app:has(`{DELETE_ALL} >> "1 archived session and its Cloud machine will be permanently deleted. This can’t be undone."`)).to_be(
-		true
-	)
 end)
 
 test("Delete all says how many it couldn't delete", function()

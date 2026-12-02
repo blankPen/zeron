@@ -1,11 +1,11 @@
 //! The credential environment an agent's model discovery runs with, per
-//! agent. Empty everywhere but a Cloud machine: there an agent's login is
-//! often a key in its RUN's environment (`RunRequest::env`, set by the
-//! machine's credential broker), never in the engine's own, so discovery
-//! launched from the engine would list the models of an agent signed in to
-//! nothing. The engine hands each agent's credential variables here after a
-//! run prepares them; discovery spawns apply them like a run's environment,
-//! and the catalog cache key covers them (a new key is a new catalog).
+//! agent. Empty until an agent's login is discovered: a login is often a key
+//! in its RUN's environment (`RunRequest::env`), never in the engine's own,
+//! so discovery launched from the engine would list the models of an agent
+//! signed in to nothing. The engine hands each agent's credential variables
+//! here after a run prepares them; discovery spawns apply them like a run's
+//! environment, and the catalog cache key covers them (a new key is a new
+//! catalog).
 //!
 //! Values are secrets: never logged, only hashed.
 

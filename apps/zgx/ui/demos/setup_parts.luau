@@ -1,12 +1,10 @@
--- What setup's device steps share (Appearance, Sync, GitHub, Providers and
--- the ending): whether you're signed in, which decides how many steps
--- there are, and the switch over a page that sets it.
+-- What setup's device-step demos share (Appearance, Sync, Providers and the
+-- ending): whether you're signed in, which decides how many steps there
+-- are, and the switch over a page that sets it.
 --
--- The steps are the real setup's (crates/ui/src/onboarding.rs `Step`):
--- Appearance, Sync, GitHub, Providers, then "You're all set". GitHub is a
--- step only when you're signed in (Cloud agents need an account), so signed
--- in there are four numbered steps, signed out three, and Providers is the
--- last of either (`Step::number`, `Step::total`). The ending isn't counted.
+-- The steps these pages draw: Appearance, Sync, Providers, then "You're
+-- all set". Signed in there are four numbered steps, signed out three, and
+-- Providers is the last of either. The ending isn't counted.
 
 local ds = require("@ds")
 

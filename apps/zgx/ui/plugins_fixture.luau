@@ -69,8 +69,7 @@ local function publish()
 end
 
 -- The engine answering `setup_incomplete` (the account's setup isn't
--- finished: no organization chosen), as the host says it; then set up,
--- the list arriving.
+-- finished), as the host says it; then set up, the list arriving.
 ui.command {
 	id = "setup_incomplete",
 	title = "Fixture: the account's setup isn't finished",

@@ -1,4 +1,4 @@
-/** Small HTTP helpers shared by the Cloud/vault route modules. */
+/** Small HTTP helpers shared by the directory and operator route modules. */
 
 export const json = (value: unknown, status = 200): Response =>
   new Response(JSON.stringify(value), {
@@ -6,7 +6,7 @@ export const json = (value: unknown, status = 200): Response =>
     headers: { "content-type": "application/json" }
   });
 
-/** `{error, message}` — the error envelope of the Cloud/vault HTTP contract. */
+/** `{error, message}` — the error envelope of the HTTP contract. */
 export const jsonError = (status: number, error: string, message: string): Response =>
   json({ error, message }, status);
 

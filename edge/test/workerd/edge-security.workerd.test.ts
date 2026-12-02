@@ -1,7 +1,7 @@
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { handleAuthRoute } from "../../src/auth-routes";
-import { b64urlEncode } from "../../src/cloud/crypto";
+import { b64urlEncode } from "../../src/crypto";
 import type { Env } from "../../src/env";
 import { PLUGIN_KEY_PROOF_PREFIX } from "../../src/plugin-keys";
 import type { UserDirectory } from "../../src/user-directory";
@@ -156,7 +156,7 @@ describe("R13: keys are listed, revocable, and revocation is immediate", () => {
 
   it("reads revoked on the very next lookup, uncached", async () => {
     const owner = await person();
-    await directory().claimUsername(owner.userId, `k${crypto.randomUUID().slice(0, 8)}`, 1);
+    await directory().claimUsername(owner.userId, `k${crypto.randomUUID().slice(0, 8)}`);
     const signer = await newSigner();
     expect((await register(owner.userId, signer, await signIn(owner.userId))).status).toBe(201);
     const { userId: viewer } = await person();
@@ -172,7 +172,7 @@ describe("R17: a lookup says who, how sure, and what to compare", () => {
   it("answers fingerprint, first-seen and verified for a named owner", async () => {
     const owner = await person();
     const username = `v${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
-    expect((await directory().claimUsername(owner.userId, username, 1)).error).toBeUndefined();
+    expect((await directory().claimUsername(owner.userId, username)).error).toBeUndefined();
     const signer = await newSigner();
     expect((await register(owner.userId, signer, await signIn(owner.userId))).status).toBe(201);
     const { userId: viewer } = await person();

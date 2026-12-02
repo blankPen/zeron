@@ -24,8 +24,7 @@ function M.next()
 	M.finished(step)
 	local order = state.order()
 	-- From where it stands in the full path (a step that just left the
-	-- path, naming the organization once the account turned out to be in
-	-- one, still has its place there): the next step in the path. Every
+	-- path still has its place there): the next step in the path. Every
 	-- one in turn, finished before or not: only a run's start passes over
 	-- what's finished (`start_run`).
 	local past = false
@@ -39,8 +38,7 @@ function M.next()
 end
 
 -- Back to the step before this one in the active path, never to claiming
--- a username or naming the organization: once passed, each is done for
--- good (a username is yours, an account makes one organization).
+-- a username: once passed, it is done for good (a username is yours).
 function M.back()
 	local step = state.step:peek()
 	local order = state.order()
@@ -50,7 +48,7 @@ function M.back()
 		local s = order[i]
 		-- (Nor to Sign in once signed in: leaving is Sign out.)
 		local signin = s == "signin" and state.path:peek() == "signed_in"
-		if s ~= "username" and s ~= "org" and not signin then
+		if s ~= "username" and not signin then
 			state.step:set(s)
 			return
 		end
@@ -101,19 +99,16 @@ end
 local ASK = 4000
 
 -- Signed in (just now, or a session that was kept): the signed-in way
--- through. Three things are asked first, together: the pages the account
--- has finished (they leave the path), whether it has its username (then
--- claiming one isn't a step) and its organization (then it works in that
--- one). Then on to the first page left; with none left, setup is done.
--- Meanwhile Sign in stays as it was (or, on a launch, isn't drawn).
+-- through. Two things are asked first, together: the pages the account
+-- has finished (they leave the path) and whether it has its username (then
+-- claiming one isn't a step). Then on to the first page left; with none
+-- left, setup is done. Meanwhile Sign in stays as it was (or, on a launch,
+-- isn't drawn).
 function M.signed_in()
 	state.path:set("signed_in")
 	state.claimed:set(false)
-	state.card:set(nil)
-	state.card_dealt:set(false)
 	state.name_done:set(false)
-	M.forget_org()
-	local pending = 3
+	local pending = 2
 	local account_done: { string } = {}
 	local went = false
 	asking = true
@@ -139,13 +134,6 @@ function M.signed_in()
 	end, answered)
 	api.username():after(function(name: string?)
 		state.name_done:set(name ~= nil)
-		answered()
-	end, answered)
-	api.orgs():after(function(orgs: { api.Org })
-		local org = M.existing_org(orgs)
-		if org then
-			M.work_in(org)
-		end
 		answered()
 	end, answered)
 end
@@ -188,43 +176,6 @@ function M.finished(step: state.Step)
 	end
 end
 
--- Of the organizations the account is in, the one to work in: the one
--- worked in last, else its own, else the first. Nil for none.
-function M.existing_org(orgs: { api.Org }): api.Org?
-	local last = state.last_org:peek()
-	for _, o in orgs do
-		if o.organization_id == last then
-			return o
-		end
-	end
-	for _, o in orgs do
-		if o.role == "admin" then
-			return o
-		end
-	end
-	return orgs[1]
-end
-
--- Works in the organization the account was already in: naming one leaves
--- the path, and inviting does too unless it's the account's own.
--- (Refused, the session stays as it was, and setup goes on regardless:
--- the sidebar can switch later.)
-function M.work_in(org: api.Org)
-	state.last_org:set(org.organization_id)
-	state.org_name:set(org.name or "")
-	state.org_admin:set(org.role == "admin")
-	state.org_done:set(true)
-	api.choose_org(org.organization_id):after(function() end, function() end)
-end
-
--- No organization worked in this run (yet).
-function M.forget_org()
-	state.org_done:set(false)
-	state.org_admin:set(false)
-	state.org_name:set("")
-	state.invited:set({})
-end
-
 -- Without an account: the look, then the agents.
 function M.skip_sign_in()
 	state.path:set("skipped")
@@ -238,16 +189,15 @@ function M.sign_in_failed()
 	state.signin:set("failed")
 end
 
--- The username is claimed: its card.
-function M.claimed_username(card: api.Card)
-	state.card:set(card)
-	state.card_dealt:set(false)
+-- The username is claimed: on to the next step.
+function M.claimed_username(_claimed: { username: string })
 	state.claimed:set(true)
-	state.step:set("card")
+	state.name_done:set(true)
+	M.next()
 end
 
 -- The account had a username after all (the answer at sign-in came late,
--- or it was claimed elsewhere a moment ago): past claiming one, to its card.
+-- or it was claimed elsewhere a moment ago): past claiming one.
 function M.has_username()
 	state.name_done:set(true)
 	M.next()
@@ -255,23 +205,11 @@ end
 
 -- Signed out (asked for, or the session went): back to the start.
 function M.signed_out()
-	state.wall_again:set(true)
-	state.card:set(nil)
-	state.card_dealt:set(false)
 	state.signin:set("ready")
 	state.path:set("skipped")
 	state.name_done:set(false)
 	state.claimed:set(false)
-	M.forget_org()
 	state.step:set("signin")
-end
-
--- The organization just made, worked in from now on: on to inviting to it.
-function M.org_made(organization_id: string, name: string)
-	state.last_org:set(organization_id)
-	state.org_name:set(name)
-	state.org_admin:set(true)
-	state.step:set("invite")
 end
 
 -- The colour scheme, as chosen: the theme, and the window's own chrome

@@ -28,7 +28,7 @@ pub(super) fn catalog() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: LIST_MCP_SERVERS,
-            description: "The person's MCP servers in Zeron (Settings → MCP): each with its id, name, account (when a service is connected more than once), `agentName` (what agents see it as: their tools are mcp__<agentName>__…), status (connected, needsAuth, reauthRequired, error, disabled), whether it's on, and where it's kept (the vault syncs it to their devices and Cloud). `presets`: services that can be added by id (request_mcp_change). `requests`: changes asked for and how they were answered. No secret is listed.",
+            description: "The person's MCP servers in Zeron (Settings → MCP): each with its id, name, account (when a service is connected more than once), `agentName` (what agents see it as: their tools are mcp__<agentName>__…), status (connected, needsAuth, reauthRequired, error, disabled), whether it's on, and where it's kept (on this device). `presets`: services that can be added by id (request_mcp_change). `requests`: changes asked for and how they were answered. No secret is listed.",
             input_schema: json!({ "type": "object", "properties": {} }),
         },
         ToolDef {
@@ -176,7 +176,7 @@ impl Tools {
                     "agentName": field(s, "agentName"),
                     "status": field(s, "status"),
                     "enabled": field(s, "enabled"),
-                    "kept": if s["storage"] == "vault" { "vault (synced)" } else { "this device" },
+                    "kept": "this device",
                     "url": field(s, "url"),
                     "command": field(s, "command"),
                 })

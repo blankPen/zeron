@@ -2,8 +2,8 @@
 //! `request_mcp_change`), waiting for the person.
 //!
 //! An agent's Zeron tools run without asking in every chat, and a server
-//! added here reaches every agent on every device (the vault syncs it): so
-//! an agent never changes the servers itself. It asks; the request waits in
+//! added here is kept on this device: so an agent never changes the servers
+//! itself. It asks; the request waits in
 //! this engine (never synced, never over the peer relay) and shows in this
 //! device's app (Settings → MCP, and a notice in the window's corner), which
 //! alone answers it (`ResolveMcpRequest`: local only, not an agent's). A
@@ -41,8 +41,8 @@ impl McpServers {
         params: RequestMcpChangeParams,
     ) -> Result<McpRequestView, String> {
         // Someone to ask: a Zeron window following this engine's servers.
-        // With none (a Cloud machine, a headless server), a request would
-        // wait for no one, so the agent is told whom to ask instead.
+        // With none (a headless server), a request would wait for no one, so
+        // the agent is told whom to ask instead.
         if self.windows.load(std::sync::atomic::Ordering::Acquire) == 0 {
             return Err(
                 "No Zeron window is open on this device to ask the person in. Ask them to add or \
@@ -278,8 +278,7 @@ impl McpServers {
     }
 
     /// The upsert an allowed `Add` makes: a preset's address and sign-in, or
-    /// what was asked; kept in the vault where there is one (a command
-    /// stays on this device).
+    /// what was asked; kept on this device (a command stays on it too).
     fn upsert_for(&self, change: &McpChange) -> Result<UpsertMcpServerRequest, String> {
         let McpChange::Add {
             preset,
@@ -370,7 +369,7 @@ mod tests {
     fn manager() -> (tempfile::TempDir, std::sync::Arc<McpServers>) {
         let dir = tempfile::tempdir().unwrap();
         let profile = EngineProfile::local(dir.path()).unwrap();
-        let mgr = McpServers::new(&profile, dir.path(), "dev-local", None);
+        let mgr = McpServers::new(&profile, dir.path());
         (dir, mgr)
     }
 
@@ -579,8 +578,8 @@ mod tests {
         assert!(err.contains("wait for the person"), "{err}");
     }
 
-    /// With no Zeron window here (a Cloud machine, a headless server), a
-    /// request would wait for no one: the agent is told whom to ask.
+    /// With no Zeron window here (a headless server), a request would wait
+    /// for no one: the agent is told whom to ask.
     #[tokio::test]
     async fn with_no_window_to_ask_in_the_agent_is_told_whom_to_ask() {
         let (_dir, mgr) = manager();

@@ -27,11 +27,12 @@ pub enum McpAuthKind {
     Headers,
 }
 
-/// Where an MCP server's configuration and credentials live.
+/// Where an MCP server's configuration and credentials live. The cloud
+/// vault that had a second kind is gone: every server is kept on the
+/// device that runs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum McpStorage {
-    Vault,
     #[default]
     Local,
 }
@@ -124,7 +125,6 @@ pub struct McpServerView {
 #[serde(default, rename_all = "camelCase")]
 pub struct McpServersSnapshot {
     pub storage: McpStorage,
-    pub vault_available: bool,
     pub presets: Vec<McpPreset>,
     pub servers: Vec<McpServerView>,
     /// The fixed loopback redirect a pre-registered OAuth client (one whose
@@ -401,7 +401,6 @@ mod tests {
             McpAuthKind::OAuth
         );
 
-        assert_eq!(serde_json::to_value(McpStorage::Vault).unwrap(), json!("vault"));
         assert_eq!(serde_json::to_value(McpStorage::Local).unwrap(), json!("local"));
 
         assert_eq!(
@@ -418,7 +417,6 @@ mod tests {
     fn empty_objects_deserialize_with_defaults_for_version_compat() {
         let snap: McpServersSnapshot = serde_json::from_value(json!({})).unwrap();
         assert_eq!(snap.storage, McpStorage::Local);
-        assert!(!snap.vault_available);
         assert!(snap.presets.is_empty());
         assert!(snap.servers.is_empty());
 

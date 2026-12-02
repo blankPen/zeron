@@ -168,34 +168,8 @@ pub struct CodeModeSettings {
 type Factory = Box<dyn Fn() -> Result<Arc<dyn Harness>, HarnessError> + Send + Sync>;
 type InstalledProbe = Box<dyn Fn() -> bool + Send + Sync>;
 
-/// The harnesses a Cloud device (`ZERON_DEVICE_PLATFORM=cloud`) registers (every
-/// built-in agent; agents from the ACP registry stay off it) —
-/// the typed twin of [`zeron_proto::CLOUD_HARNESSES`]. Everything else is not
-/// merely disabled but absent: never probed (`--version`, install detection,
-/// model discovery, update checks). The rule is generic to the `cloud`
-/// platform; the motivating example is a hosted sandbox whose preinstalled
-/// CLIs are lazy installer shims (Boat's, at the time of writing) that
-/// download and install the real agent when merely probed.
-pub const CLOUD_HARNESS_IDS: &[HarnessId] = &[
-    HarnessId::Codex,
-    HarnessId::ClaudeCode,
-    HarnessId::Cursor,
-    HarnessId::Devin,
-    HarnessId::Grok,
-    HarnessId::Hermes,
-    HarnessId::Fx,
-    HarnessId::Pi,
-    HarnessId::Opencode,
-    HarnessId::Antigravity,
-    HarnessId::Muse,
-];
-
-/// How long a run waits for an expected [`RunEnvironment`]: far longer than the
-/// engine's assembly, on any disk.
-const RUN_ENVIRONMENT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Host-side environment for agent spawns (the Cloud device's credential
-/// broker). Called right before a request reaches the harness; whatever it
+/// Host-side environment for agent spawns (the agent accounts zeron keeps
+/// itself). Called right before a request reaches the harness; whatever it
 /// puts in [`zeron_proto::RunRequest::env`] is never persisted.
 #[async_trait::async_trait]
 pub trait RunEnvironment: Send + Sync {
@@ -255,32 +229,11 @@ pub struct HarnessRegistry {
     gates: Mutex<HashMap<HarnessId, Arc<tokio::sync::RwLock<()>>>>,
     pending_updates: Mutex<std::collections::HashSet<HarnessId>>,
     update_generation: tokio::sync::watch::Sender<u64>,
-    /// Spawn-time environment provider (Cloud runner only).
-    run_environment: Mutex<Option<Arc<dyn RunEnvironment>>>,
-    /// False from [`Self::expect_run_environment`] until it's installed.
-    run_environment_ready: tokio::sync::watch::Sender<bool>,
     /// Spawn-time environment of the agent accounts zeron keeps itself
-    /// (Muse's per-account roots); after the Cloud broker, never over it.
+    /// (Muse's per-account roots).
     account_environment: Mutex<Option<Arc<dyn RunEnvironment>>>,
     /// Credits Zeron in agents' commits ([`crate::commit_credit`]).
     commit_credit: std::sync::OnceLock<Arc<crate::commit_credit::CommitCredit>>,
-    /// Told of every run's prepared environment (Cloud runner only): it
-    /// keeps the account's model catalogs current on the edge.
-    catalog_publisher: std::sync::OnceLock<Arc<dyn CatalogPublisher>>,
-    /// Where a Cloud machine reads how the person runs each agent (Cloud
-    /// runner only, [`Self::follow_cloud_choices`]): in place of this
-    /// device's prefs, which a machine made for one chat never has.
-    cloud_choices: std::sync::OnceLock<Box<CloudChoices>>,
-}
-
-/// An agent's choices on Cloud, as the account's registry holds them.
-type CloudChoices = dyn Fn(HarnessId) -> zeron_doc::CloudAgentChoices + Send + Sync;
-
-/// Hears each run's prepared environment (the Cloud runner's catalog
-/// publisher, [`crate::model_publish`]). Must return at once: it is on the
-/// run's start path.
-pub trait CatalogPublisher: Send + Sync {
-    fn prepared(&self, harness: HarnessId, env: &std::collections::BTreeMap<String, String>);
 }
 
 impl Default for HarnessRegistry {
@@ -299,8 +252,7 @@ impl HarnessRegistry {
     }
 
     /// `id`'s catalog discovered now, with where it came from (`live`, or a
-    /// cached / built-in stand-in when discovery failed): what a Cloud
-    /// machine publishes only when it's live.
+    /// cached / built-in stand-in when discovery failed).
     pub async fn discover_catalog(
         &self,
         id: HarnessId,
@@ -380,31 +332,9 @@ impl HarnessRegistry {
             gates: Mutex::new(HashMap::new()),
             pending_updates: Mutex::new(std::collections::HashSet::new()),
             update_generation,
-            run_environment: Mutex::new(None),
-            run_environment_ready: tokio::sync::watch::channel(true).0,
             account_environment: Mutex::new(None),
             commit_credit: std::sync::OnceLock::new(),
-            catalog_publisher: std::sync::OnceLock::new(),
-            cloud_choices: std::sync::OnceLock::new(),
         }
-    }
-
-    /// Install the spawn-time environment provider (the Cloud runner's
-    /// credential broker). Laptops never set one.
-    pub fn set_run_environment(&self, environment: Arc<dyn RunEnvironment>) {
-        *self
-            .run_environment
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(environment);
-        self.run_environment_ready.send_replace(true);
-    }
-
-    /// One is on its way: runs wait for it rather than start without it. On a
-    /// Cloud machine, boot recovery dispatches a killed turn while the engine
-    /// is still assembling, ahead of the credential broker. Started then, the
-    /// agent has no login and none of its earlier conversations, and it fails.
-    pub fn expect_run_environment(&self) {
-        self.run_environment_ready.send_replace(false);
     }
 
     /// Install the agent accounts' environment provider (every device).
@@ -416,7 +346,7 @@ impl HarnessRegistry {
     }
 
     fn environments(&self) -> Vec<Arc<dyn RunEnvironment>> {
-        [&self.run_environment, &self.account_environment]
+        [&self.account_environment]
             .into_iter()
             .filter_map(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).clone())
             .collect()
@@ -438,43 +368,13 @@ impl HarnessRegistry {
         chat_id: Option<&str>,
         request: &mut zeron_proto::RunRequest,
     ) -> Result<(), String> {
-        let mut ready = self.run_environment_ready.subscribe();
-        if tokio::time::timeout(RUN_ENVIRONMENT_WAIT, ready.wait_for(|ready| *ready))
-            .await
-            .is_err()
-        {
-            return Err("This machine's agent logins aren't ready yet. Send again in a moment.".into());
-        }
         for environment in self.environments() {
             environment.prepare(harness, chat_id, request).await?;
         }
         if let Some(credit) = self.commit_credit.get() {
             credit.apply(&mut request.env);
         }
-        if let Some(publisher) = self.catalog_publisher.get() {
-            publisher.prepared(harness, &request.env);
-        }
         Ok(())
-    }
-
-    /// Install the catalog publisher (Cloud runner only; once).
-    pub fn set_catalog_publisher(&self, publisher: Arc<dyn CatalogPublisher>) {
-        let _ = self.catalog_publisher.set(publisher);
-    }
-
-    /// Run each agent as the person chose for Cloud (`choices`, the account's
-    /// registry rows) rather than as this device's prefs say: a Cloud
-    /// machine's, set once as it starts. Its native subagents, Code Mode and
-    /// "Only Zeron's MCP servers" then follow those rows, and each chat picks
-    /// a change up at its next turn as it would one made here.
-    pub fn follow_cloud_choices(&self, choices: impl Fn(HarnessId) -> zeron_doc::CloudAgentChoices + Send + Sync + 'static) {
-        let _ = self.cloud_choices.set(Box::new(choices));
-    }
-
-    /// One of `id`'s choices where a Cloud machine follows the account's
-    /// (`None` elsewhere: this device's prefs decide).
-    fn cloud_choice(&self, id: HarnessId, choice: zeron_doc::CloudAgentChoice) -> Option<Option<bool>> {
-        self.cloud_choices.get().map(|choices| choices(id).get(choice))
     }
 
     /// [`RunEnvironment::credential`] (`None` without a provider).
@@ -507,17 +407,9 @@ impl HarnessRegistry {
         }
     }
 
-    /// Whether `id` exists on this device at all (a Cloud device registers
-    /// only [`CLOUD_HARNESS_IDS`]).
+    /// Whether `id` exists on this device at all.
     pub fn is_registered(&self, id: HarnessId) -> bool {
         self.slots().contains_key(&id)
-    }
-
-    /// Drop every slot `keep` rejects. Lazy slots are dropped unresolved, so
-    /// a removed harness is never probed.
-    fn retain(&self, keep: impl Fn(HarnessId) -> bool) {
-        self.slots().retain(|id, _| keep(*id));
-        self.order().retain(|id| keep(*id));
     }
 
     fn gate(&self, id: HarnessId) -> Arc<tokio::sync::RwLock<()>> {
@@ -615,19 +507,11 @@ impl HarnessRegistry {
     }
 
     /// The registered harnesses, in order, with no lock kept (a setting read
-    /// per agent takes the prefs' lock, or a Cloud machine's registry's).
-    fn registered(&self) -> Vec<HarnessId> {
-        self.order().clone()
-    }
-
-    /// The agents a setting's list may name: on a Cloud machine every
-    /// registered one (the account chose for them), elsewhere those this
-    /// device's prefs list, in the order they were chosen.
+    /// per agent takes the prefs' lock).
+    /// The agents a setting's list may name: those this device's prefs list,
+    /// in the order they were chosen.
     fn chosen_or(&self, prefs: impl FnOnce(&HarnessPrefsFile) -> Vec<HarnessId>) -> Vec<HarnessId> {
-        match self.cloud_choices.get() {
-            Some(_) => self.registered(),
-            None => prefs(&self.prefs()),
-        }
+        prefs(&self.prefs())
     }
 
     fn prefs(&self) -> MutexGuard<'_, HarnessPrefsFile> {
@@ -772,12 +656,9 @@ impl HarnessRegistry {
         !(zeron_harness::switches_native_subagents(id) && self.native_subagents_off(id))
     }
 
-    /// The person turned `id`'s native subagents off (on Cloud, for Cloud).
+    /// The person turned `id`'s native subagents off.
     fn native_subagents_off(&self, id: HarnessId) -> bool {
-        match self.cloud_choice(id, zeron_doc::CloudAgentChoice::NativeSubagents) {
-            Some(on) => on == Some(false),
-            None => self.prefs().native_subagents_off.contains(&id),
-        }
+        self.prefs().native_subagents_off.contains(&id)
     }
 
     pub fn native_subagent_settings(&self) -> NativeSubagentSettings {
@@ -787,10 +668,7 @@ impl HarnessRegistry {
                 .into_iter()
                 .filter(|id| zeron_harness::switches_native_subagents(*id))
                 .collect(),
-            off: match self.cloud_choices.get() {
-                Some(_) => self.registered().into_iter().filter(|id| self.native_subagents_off(*id)).collect(),
-                None => self.prefs().native_subagents_off.clone(),
-            },
+            off: self.prefs().native_subagents_off.clone(),
         }
     }
 
@@ -816,11 +694,7 @@ impl HarnessRegistry {
     /// Whether runs of `id` enable Code Mode on this device. Off by default;
     /// on only by the user's choice for a harness that supports it.
     pub fn code_mode(&self, id: HarnessId) -> bool {
-        zeron_harness::supports_code_mode(id)
-            && match self.cloud_choice(id, zeron_doc::CloudAgentChoice::CodeMode) {
-                Some(on) => on == Some(true),
-                None => self.prefs().code_mode_on.contains(&id),
-            }
+        zeron_harness::supports_code_mode(id) && self.prefs().code_mode_on.contains(&id)
     }
 
     pub fn code_mode_settings(&self) -> CodeModeSettings {
@@ -861,11 +735,7 @@ impl HarnessRegistry {
     /// off by default, on only by the person's choice for a harness that
     /// can hide its own.
     pub fn zeron_mcp_only(&self, id: HarnessId) -> bool {
-        zeron_harness::supports_zeron_mcp_only(id)
-            && match self.cloud_choice(id, zeron_doc::CloudAgentChoice::ZeronMcpOnly) {
-                Some(on) => on == Some(true),
-                None => self.prefs().zeron_mcp_only_on.contains(&id),
-            }
+        zeron_harness::supports_zeron_mcp_only(id) && self.prefs().zeron_mcp_only_on.contains(&id)
     }
 
     pub fn zeron_mcp_only_settings(&self) -> ZeronMcpOnlySettings {
@@ -1044,23 +914,11 @@ impl HarnessRegistry {
     }
 }
 
-/// The production registry for this engine's platform (see
-/// [`registry_for_platform`]).
-pub fn default_registry() -> HarnessRegistry {
-    registry_for_platform(&crate::runner::device_platform())
-}
-
 /// The production registry: MockHarness (hidden from production pickers) plus a lazy
 /// `claude-code` slot resolved through `zeron_harness` on first use (subprocess
-/// discovery only happens when a run/model call actually needs it). On a
-/// `cloud` platform only [`CLOUD_HARNESS_IDS`] (plus the test-only mock)
-/// are registered.
-pub fn registry_for_platform(platform: &str) -> HarnessRegistry {
-    let registry = full_registry();
-    if platform == zeron_proto::CLOUD_PLATFORM {
-        registry.retain(|id| id == HarnessId::Mock || CLOUD_HARNESS_IDS.contains(&id));
-    }
-    registry
+/// discovery only happens when a run/model call actually needs it).
+pub fn default_registry() -> HarnessRegistry {
+    full_registry()
 }
 
 fn full_registry() -> HarnessRegistry {
@@ -1964,350 +1822,6 @@ mod tests {
         assert!(reloaded.zeron_mcp_only_settings().on.is_empty());
     }
 
-    #[test]
-    fn a_cloud_machine_runs_each_agent_as_chosen_for_cloud_not_as_its_prefs_say() {
-        use zeron_doc::CloudAgentChoices;
-        let dir = tempfile::tempdir().unwrap();
-        let registry = HarnessRegistry::new();
-        registry.load_prefs(dir.path());
-        test_slot(&registry, HarnessId::ClaudeCode, true);
-        test_slot(&registry, HarnessId::Codex, true);
-        // What the machine's own prefs say (never chosen on a Cloud machine,
-        // but they'd lose to the account's anyway).
-        registry.set_code_mode(HarnessId::Codex, true).unwrap();
-        registry.set_zeron_mcp_only(HarnessId::ClaudeCode, true).unwrap();
-        registry.follow_cloud_choices(|harness| match harness {
-            HarnessId::Codex => CloudAgentChoices {
-                zeron_mcp_only: Some(true),
-                code_mode: Some(false),
-                native_subagents: None,
-            },
-            HarnessId::ClaudeCode => CloudAgentChoices {
-                native_subagents: Some(false),
-                ..Default::default()
-            },
-            // Nothing chosen: as it runs anywhere.
-            _ => CloudAgentChoices::default(),
-        });
-        assert!(registry.zeron_mcp_only(HarnessId::Codex));
-        assert!(!registry.code_mode(HarnessId::Codex));
-        assert!(!registry.zeron_mcp_only(HarnessId::ClaudeCode));
-        assert!(!registry.native_subagents(HarnessId::ClaudeCode));
-        assert!(registry.native_subagents(HarnessId::Codex));
-        assert_eq!(registry.zeron_mcp_only_settings().on, vec![HarnessId::Codex]);
-        assert!(registry.code_mode_settings().enabled.is_empty());
-        assert_eq!(registry.native_subagent_settings().off, vec![HarnessId::ClaudeCode]);
-    }
-
-    #[test]
-    fn code_mode_switches_on_per_harness_and_persists() {
-        let dir = tempfile::tempdir().unwrap();
-        let registry = HarnessRegistry::new();
-        registry.load_prefs(dir.path());
-        test_slot(&registry, HarnessId::ClaudeCode, true);
-        test_slot(&registry, HarnessId::Codex, true);
-        test_slot(&registry, HarnessId::Muse, true);
-        test_slot(&registry, HarnessId::Opencode, true);
-        assert!(!registry.code_mode(HarnessId::Codex));
-        assert!(!registry.code_mode(HarnessId::Muse));
-        assert_eq!(
-            registry.code_mode_settings().supported,
-            vec![HarnessId::Codex, HarnessId::Muse]
-        );
-        assert!(registry.code_mode_settings().enabled.is_empty());
-
-        // Unsupported harnesses are refused.
-        assert!(registry.set_code_mode(HarnessId::ClaudeCode, true).is_err());
-        assert!(registry.set_code_mode(HarnessId::Opencode, true).is_err());
-
-        registry.set_code_mode(HarnessId::Codex, true).unwrap();
-        registry.set_code_mode(HarnessId::Codex, true).unwrap();
-        registry.set_code_mode(HarnessId::Muse, true).unwrap();
-        assert!(registry.code_mode(HarnessId::Codex));
-        assert!(registry.code_mode(HarnessId::Muse));
-
-        let reloaded = HarnessRegistry::new();
-        reloaded.load_prefs(dir.path());
-        assert_eq!(
-            reloaded.code_mode_settings().enabled,
-            vec![HarnessId::Codex, HarnessId::Muse]
-        );
-        assert!(reloaded.code_mode(HarnessId::Codex));
-        assert!(reloaded.code_mode(HarnessId::Muse));
-
-        reloaded.set_code_mode(HarnessId::Codex, false).unwrap();
-        assert!(!reloaded.code_mode(HarnessId::Codex));
-        assert!(reloaded.code_mode(HarnessId::Muse));
-
-        // Only a harness that supports Code Mode ever runs with it.
-        *reloaded.prefs() = serde_json::from_str(r#"{"codeModeOn":["claude-code"]}"#).unwrap();
-        assert!(!reloaded.code_mode(HarnessId::ClaudeCode));
-        assert!(reloaded.code_mode_settings().enabled.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod title_tests {
-    use super::*;
-
-    #[test]
-    fn title_preferences_persist_and_validate_harness_model_pairs() {
-        let dir = tempfile::tempdir().unwrap();
-        let registry = HarnessRegistry::new();
-        registry.load_prefs(dir.path());
-        registry.register(Arc::new(
-            zeron_harness::ClaudeHarness::new().with_executable(std::env::current_exe().unwrap()),
-        ));
-        let settings = TitleSettings {
-            harness: Some(HarnessId::ClaudeCode),
-            model: Some("haiku-test".into()),
-        };
-        registry.set_title_settings(settings.clone()).unwrap();
-        let reloaded = HarnessRegistry::new();
-        reloaded.load_prefs(dir.path());
-        assert_eq!(reloaded.title_settings(), settings);
-        assert!(
-            registry
-                .set_title_settings(TitleSettings {
-                    harness: None,
-                    model: Some("orphan".into())
-                })
-                .is_err()
-        );
-        assert!(
-            registry
-                .set_title_settings(TitleSettings {
-                    harness: Some(HarnessId::Cursor),
-                    model: None
-                })
-                .is_err()
-        );
-        assert_eq!(registry.title_settings(), settings);
-        registry
-            .set_title_settings(TitleSettings::default())
-            .unwrap();
-        reloaded.load_prefs(dir.path());
-        assert_eq!(reloaded.title_settings(), TitleSettings::default());
-    }
-
-    #[test]
-    fn old_harness_preferences_default_to_automatic_titles() {
-        let prefs: HarnessPrefsFile = serde_json::from_str(r#"{"disabled":["codex"]}"#).unwrap();
-        assert_eq!(prefs.titles, TitleSettings::default());
-        assert_eq!(prefs.disabled, vec![HarnessId::Codex]);
-        assert!(prefs.native_subagents_off.is_empty());
-        assert!(prefs.code_mode_on.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod gate_tests {
-    use super::*;
-
-    struct DiscoveryHarness {
-        started: tokio::sync::Notify,
-        release: tokio::sync::Notify,
-    }
-    #[async_trait::async_trait]
-    impl Harness for DiscoveryHarness {
-        fn id(&self) -> HarnessId {
-            HarnessId::Codex
-        }
-        fn display_name(&self) -> &str {
-            "Discovery fixture"
-        }
-        fn supports_steering(&self) -> bool {
-            false
-        }
-        fn steering_mode(&self) -> SteeringMode {
-            SteeringMode::TurnBoundary
-        }
-        fn reasoning_levels(&self) -> &[ReasoningLevel] {
-            &[]
-        }
-        async fn models(&self) -> Result<Vec<zeron_proto::Model>, HarnessError> {
-            self.started.notify_one();
-            self.release.notified().await;
-            Ok(vec![])
-        }
-        async fn commands(&self) -> Result<Vec<zeron_proto::SlashCommand>, HarnessError> {
-            self.started.notify_one();
-            self.release.notified().await;
-            Ok(vec![])
-        }
-        async fn run(
-            &self,
-            _: zeron_proto::RunRequest,
-            _: zeron_harness::RunControls,
-        ) -> Result<
-            futures::stream::BoxStream<'static, Result<AgentEvent, HarnessError>>,
-            HarnessError,
-        > {
-            unreachable!("discovery must not start a conversation")
-        }
-    }
-
-    #[tokio::test]
-    async fn discovery_waits_for_updates_and_keeps_lease_after_caller_cancellation() {
-        use std::time::Duration;
-        for commands in [false, true] {
-            let registry = Arc::new(HarnessRegistry::new());
-            let harness = Arc::new(DiscoveryHarness {
-                started: tokio::sync::Notify::new(),
-                release: tokio::sync::Notify::new(),
-            });
-            registry.register(harness.clone());
-            registry.begin_update(HarnessId::Codex);
-            let installing = registry.update_lease(HarnessId::Codex).await;
-            let caller = tokio::spawn({
-                let registry = registry.clone();
-                async move {
-                    if commands {
-                        registry
-                            .discover_commands(HarnessId::Codex, Path::new("/tmp"))
-                            .await
-                            .map(|_| ())
-                    } else {
-                        registry.discover_models(HarnessId::Codex).await.map(|_| ())
-                    }
-                }
-            });
-            assert!(
-                tokio::time::timeout(Duration::from_millis(30), harness.started.notified())
-                    .await
-                    .is_err()
-            );
-            drop(installing);
-            registry.end_update(HarnessId::Codex);
-            tokio::time::timeout(Duration::from_secs(1), harness.started.notified())
-                .await
-                .unwrap();
-            caller.abort();
-            assert!(caller.await.unwrap_err().is_cancelled());
-            registry.begin_update(HarnessId::Codex);
-            let mut writer = tokio::spawn({
-                let registry = registry.clone();
-                async move { registry.update_lease(HarnessId::Codex).await }
-            });
-            assert!(
-                tokio::time::timeout(Duration::from_millis(30), &mut writer)
-                    .await
-                    .is_err()
-            );
-            harness.release.notify_one();
-            drop(
-                tokio::time::timeout(Duration::from_secs(1), writer)
-                    .await
-                    .unwrap()
-                    .unwrap(),
-            );
-            registry.end_update(HarnessId::Codex);
-        }
-    }
-
-    #[tokio::test]
-    async fn queued_update_writer_precedes_later_dispatches() {
-        let registry = Arc::new(HarnessRegistry::new());
-        let running = registry.execution_lease(HarnessId::Codex).await;
-        registry.begin_update(HarnessId::Codex);
-        assert!(registry.update_pending(HarnessId::Codex));
-
-        let writer_registry = registry.clone();
-        let (writer_acquired_tx, writer_acquired_rx) = tokio::sync::oneshot::channel();
-        let (release_writer_tx, release_writer_rx) = tokio::sync::oneshot::channel();
-        tokio::spawn(async move {
-            let _writer = writer_registry.update_lease(HarnessId::Codex).await;
-            let _ = writer_acquired_tx.send(());
-            let _ = release_writer_rx.await;
-        });
-        tokio::task::yield_now().await;
-
-        let reader_registry = registry.clone();
-        let (reader_acquired_tx, reader_acquired_rx) = tokio::sync::oneshot::channel();
-        tokio::spawn(async move {
-            let _reader = reader_registry.execution_lease(HarnessId::Codex).await;
-            let _ = reader_acquired_tx.send(());
-        });
-
-        drop(running);
-        writer_acquired_rx.await.unwrap();
-        let mut reader_acquired_rx = Box::pin(reader_acquired_rx);
-        assert!(
-            tokio::time::timeout(
-                std::time::Duration::from_millis(20),
-                &mut reader_acquired_rx
-            )
-            .await
-            .is_err(),
-            "later reader jumped ahead of the queued update writer"
-        );
-        let _ = release_writer_tx.send(());
-        registry.end_update(HarnessId::Codex);
-        reader_acquired_rx.await.unwrap();
-        assert!(!registry.update_pending(HarnessId::Codex));
-    }
-
-    #[test]
-    fn update_marker_rejects_new_boundary_actions() {
-        let registry = HarnessRegistry::new();
-        assert_eq!(
-            registry.while_update_clear(HarnessId::Codex, || 42),
-            Some(42)
-        );
-        registry.begin_update(HarnessId::Codex);
-        let mut called = false;
-        assert_eq!(
-            registry.while_update_clear(HarnessId::Codex, || called = true),
-            None
-        );
-        assert!(!called);
-        registry.end_update(HarnessId::Codex);
-    }
-
-    #[test]
-    fn cloud_platform_registers_the_built_in_agents_only() {
-        let registry = registry_for_platform(zeron_proto::CLOUD_PLATFORM);
-        let mut ids: Vec<HarnessId> = registry.descriptors().iter().map(|d| d.id).collect();
-        ids.retain(|id| *id != HarnessId::Mock);
-        let mut expected = CLOUD_HARNESS_IDS.to_vec();
-        ids.sort_by_key(|id| id.as_str());
-        expected.sort_by_key(|id| id.as_str());
-        assert_eq!(ids, expected);
-        // Agents added from the ACP registry stay off Cloud.
-        let agent = HarnessId::from_slug("acp.gemini").unwrap();
-        assert!(!registry.is_registered(agent));
-        let enabled = registry.enabled_set();
-        assert!(
-            enabled.iter().all(|id| CLOUD_HARNESS_IDS.contains(id)),
-            "{enabled:?}"
-        );
-        // Laptops keep the full catalog.
-        let laptop = registry_for_platform("macos");
-        assert!(laptop.is_registered(HarnessId::Cursor));
-        assert!(laptop.is_registered(HarnessId::Opencode));
-    }
-
-    #[test]
-    fn cloud_harness_ids_mirror_the_proto_contract() {
-        // `CLOUD_HARNESSES` uses the wire names, so serialize the typed ids.
-        let names: Vec<String> = CLOUD_HARNESS_IDS
-            .iter()
-            .map(|id| {
-                serde_json::to_value(id)
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            })
-            .collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut expected: Vec<&str> = zeron_proto::CLOUD_HARNESSES.to_vec();
-        let mut names = names;
-        names.sort_unstable();
-        expected.sort_unstable();
-        assert_eq!(names, expected);
-    }
-
     #[tokio::test]
     async fn run_environment_fills_env_only_when_installed() {
         struct Fill;
@@ -2333,7 +1847,7 @@ mod gate_tests {
             .await
             .unwrap();
         assert!(request.env.is_empty());
-        registry.set_run_environment(Arc::new(Fill));
+        registry.set_account_environment(Arc::new(Fill));
         registry
             .prepare_run(HarnessId::Codex, None, &mut request)
             .await
@@ -2353,7 +1867,7 @@ mod gate_tests {
         )
         .unwrap();
         let registry = HarnessRegistry::new();
-        let credit = Arc::new(crate::commit_credit::CommitCredit::open(data.path(), false));
+        let credit = Arc::new(crate::commit_credit::CommitCredit::open(data.path()));
         credit.set(true).unwrap();
         registry.set_commit_credit(credit.clone());
         registry

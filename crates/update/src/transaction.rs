@@ -260,7 +260,6 @@ impl Layout {
         match self {
             Self::Versioned { app_root } => {
                 crate::prune_installed_versions(app_root, crate::older_versions_kept(), abandoned);
-                crate::strip_cloud_unused_installed(app_root);
             }
             Self::MacBundle { bundle, .. } => crate::prune_retired_mac_bundles(bundle),
             Self::WindowsFolder { incoming, .. } => {
@@ -915,7 +914,7 @@ fn version_dir(path: &Path) -> Option<String> {
 /// without the `beta-` its directory is named with (`crate::managed_dir`).
 /// Compared with the record's versions as they are, a beta's never matched:
 /// an update to one found no files and went back, on every Linux install
-/// (a Cloud machine's included) that was on a beta.
+/// that was on a beta.
 fn dir_version(name: &str) -> &str {
     match name.strip_prefix("beta-") {
         Some(version) if crate::Channel::of_version(version) == crate::Channel::Beta => version,
@@ -1702,7 +1701,7 @@ mod tests {
     /// the record names versions. An update from one beta to the next found
     /// the new one's files where they are and each side knows itself, as for
     /// a stable release, whichever way the old one's directory was named (a
-    /// Cloud machine's first install names it as its version).
+    /// first install names it as its version).
     #[cfg(unix)]
     #[test]
     fn a_betas_directory_is_its_version() {

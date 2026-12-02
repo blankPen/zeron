@@ -1,13 +1,10 @@
 -- Onboarding: a step at a time in setup's window (ds.Onboarding.Frame),
 -- each step its own module with its footer, the numbered ones with their
 -- dots. Two ways through (state.PATHS): signed in, the look, the account's
--- name and card, naming its organization and inviting to it, GitHub and
--- the agents; without an
--- account, the look and the agents. Sign-in opens both, and You're all set
--- ends them. A session that was kept starts on the look, an account that
--- already has its username passes over claiming one (its card still
--- shows), and one already in an organization works in it, past naming one
--- (and inviting, unless it's its own).
+-- name and the agents; without an account, the look and the agents. Sign-in
+-- opens both, and You're all set ends them. A session that was kept starts
+-- on the look, and an account that already has its username passes over
+-- claiming one.
 
 local ds = require("@ds")
 local Onboarding = ds.Onboarding
@@ -16,11 +13,7 @@ local actions = require("@self/actions")
 local signin = require("@self/signin")
 local auth = require("@account/auth")
 local username = require("@self/username")
-local card = require("@self/card")
 local appearance = require("@self/appearance")
-local org = require("@self/org")
-local invite = require("@self/invite")
-local github = require("@self/github")
 local providers = require("@self/providers")
 local done = require("@self/done")
 
@@ -40,7 +33,7 @@ local signin_seen = ui.state("signin_seen", false)
 local STEPS: { [state.Step]: () -> Node } = {
 	signin = function()
 		-- A launch with a kept session goes straight to the look: Sign in
-		-- (its card wall) isn't drawn while the Keychain is read, nor once
+		-- (its scene) isn't drawn while the Keychain is read, nor once
 		-- it turns out signed in, until the step moves on. Once shown
 		-- (signed out, or the intro's hand-off, whose copy shows it), it
 		-- stays as a sign-in from it moves on.
@@ -88,19 +81,6 @@ local STEPS: { [state.Step]: () -> Node } = {
 			on_has_one = actions.has_username,
 			on_signed_out = actions.signed_out,
 		}
-	end,
-	card = function()
-		local n = nav("card")
-		return card { step = n.step, count = n.count, on_back = actions.back, on_continue = actions.next }
-	end,
-	org = function()
-		return org(nav("org") :: any)
-	end,
-	invite = function()
-		return invite(nav("invite") :: any)
-	end,
-	github = function()
-		return github(nav("github") :: any)
 	end,
 	providers = function()
 		return providers(nav("providers") :: any)

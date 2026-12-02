@@ -2,7 +2,7 @@
  * Error & crash telemetry ingest (`POST /telemetry/errors`), normalization,
  * fingerprinting, D1 persistence, FTS5 query building, and retention cleanup.
  *
- * Clients (desktop `apps/zgx`, `zeron-engine`, mobile, Cloud runners) post
+ * Clients (desktop `apps/zgx`, `zeron-engine`, mobile) post
  * single events or batches (`{ events: [...] }`, up to 20 per request).
  * A WorkOS/runner bearer is optional: signed-in errors are attributed to the
  * verified JWT's `userId` / `orgId` (never trusting client-claimed ids) and
@@ -255,7 +255,7 @@ const resolveTimestamp = (raw: unknown, nowMs: number): number => {
 
 export const normalizeEvent = async (
   raw: IncomingErrorEvent,
-  identity: { userId: string | null; userEmail: string | null; orgId: string | null; runnerDeviceId: string | null },
+  identity: { userId: string | null; userEmail: string | null; orgId: string | null },
   nowMs: number
 ): Promise<NormalizedErrorEvent | undefined> => {
   const rawMessage = clampStr(raw.message, MAX_MESSAGE_LEN);
@@ -290,7 +290,7 @@ export const normalizeEvent = async (
   const arch = clampStr(raw.arch, 64)?.toLowerCase() ?? null;
   const osVersion = clampStr(raw.osVersion ?? raw.os_version, MAX_SHORT_LEN);
   const screen = clampStr(raw.screen, MAX_SHORT_LEN);
-  const deviceId = identity.runnerDeviceId ?? clampStr(raw.deviceId ?? raw.device_id, MAX_SHORT_LEN);
+  const deviceId = clampStr(raw.deviceId ?? raw.device_id, MAX_SHORT_LEN);
   const installId = clampStr(raw.installId ?? raw.install_id, MAX_SHORT_LEN);
 
   return {
@@ -500,8 +500,7 @@ export const handleErrorIngest = async (
   const identity = {
     userId: verified?.userId ?? null,
     userEmail,
-    orgId: verified?.orgId ?? null,
-    runnerDeviceId: verified?.kind === "runner" ? (verified.deviceId ?? null) : null
+    orgId: verified?.orgId ?? null
   };
 
   const normalized: NormalizedErrorEvent[] = [];
@@ -597,7 +596,7 @@ export const captureWorkerError = async (
           ...(context.host ? { host: context.host } : {})
         }
       },
-      { userId: null, userEmail: null, orgId: null, runnerDeviceId: null },
+      { userId: null, userEmail: null, orgId: null },
       Date.now()
     );
     if (ev) {

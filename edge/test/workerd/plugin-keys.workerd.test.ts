@@ -1,6 +1,6 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { b64urlEncode } from "../../src/cloud/crypto";
+import { b64urlEncode } from "../../src/crypto";
 import { PLUGIN_KEY_PROOF_PREFIX } from "../../src/plugin-keys";
 import { MAX_LIVE_STEP_UPS, STEP_UP_TTL_MS, newStepUpToken, stepUpHash } from "../../src/step-up";
 import { PLUGIN_KEYS_PER_DAY } from "../../src/user-directory";
@@ -55,14 +55,13 @@ const stepUp = async (userId: string): Promise<string> => {
 };
 
 /** Register `signer`'s key for `userId`, with a ticket just minted for them
- * (edge-security.workerd.test.ts covers registering without one). Runner
- * bearers get none: they never register. */
+ * (edge-security.workerd.test.ts covers registering without one). */
 const register = async (userId: string, signer: Signer, deviceId?: string) =>
   call(userId, "POST", "/plugin-keys", {
     key: signer.key,
     ...(deviceId ? { deviceId } : {}),
     proof: await signer.sign(PLUGIN_KEY_PROOF_PREFIX + signer.key),
-    ...(userId.startsWith("runner:") ? {} : { stepUp: await stepUp(userId) })
+    stepUp: await stepUp(userId)
   });
 
 const lookup = (userId: string, key: string) => call(userId, "GET", `/plugin-keys/${key}`);
@@ -221,29 +220,13 @@ describe("/plugin-keys", () => {
     expect((await register(owner, await newSigner())).status).toBe(403);
   });
 
-  it("needs a bearer, and lets runner tokens look a key up but nothing else", async () => {
+  it("needs a bearer", async () => {
     const userId = newUserId();
     const signer = await newSigner();
     expect((await call(undefined, "GET", "/plugin-keys/AAAA")).status).toBe(401);
     expect((await call(undefined, "GET", "/plugin-keys")).status).toBe(401);
     expect((await call(undefined, "POST", "/plugin-keys", { key: signer.key })).status).toBe(401);
-    const runner = `runner:${userId}@org1:cloud-1`;
-    expect((await register(runner, signer)).status).toBe(403);
-    expect((await call(runner, "GET", "/plugin-keys")).status).toBe(403);
-    expect((await call(runner, "DELETE", `/plugin-keys/${signer.key}`)).status).toBe(403);
     expect((await lookup(userId, signer.key)).status).toBe(404);
-    // A Cloud machine tells its plugins' authors: one key, looked up as its
-    // account (mine), never registered from it.
-    const owner = await member("runnerowner");
-    const ownersKey = await newSigner();
-    expect((await register(owner, ownersKey)).status).toBe(201);
-    const ownersRunner = `runner:${owner}@org1:cloud-1`;
-    expect(await (await lookup(ownersRunner, ownersKey.key)).json()).toMatchObject({
-      key: ownersKey.key,
-      username: "runnerowner",
-      mine: true,
-      revoked: false
-    });
     expect((await call(userId, "PUT", "/plugin-keys")).status).toBe(405);
   });
 });

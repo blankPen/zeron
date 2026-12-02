@@ -20,7 +20,6 @@
  * body 400, missing bearer 401, WorkOS-off 501, rejected exchange/refresh 401.
  */
 import { bearerFromRequest, verifyToken } from "./auth";
-import { forgetCard } from "./card-cache";
 import type { Env } from "./env";
 import { cleanImage } from "./image-check";
 import { nameProblem, orgNameProblem } from "./names";
@@ -146,9 +145,6 @@ export const handleAuthRoute = async (
     const token = bearerFromRequest(request);
     const caller = token ? await verifyToken(env, token) : undefined;
     if (!caller) return json({ error: "invalid or missing bearer token" }, 401);
-    // A Cloud device's runner token acts for its user inside the sandbox, but
-    // never manages memberships (runner-policy.ts covers the post-bearer routes).
-    if (caller.kind === "runner") return json({ error: "forbidden" }, 403);
     if (request.method === "GET") {
       try {
         return json({ orgs: await listOrgs(apiKey, caller.userId) });
@@ -203,7 +199,6 @@ export const handleAuthRoute = async (
     const token = bearerFromRequest(request);
     const caller = token ? await verifyToken(env, token) : undefined;
     if (!caller) return json({ error: "invalid or missing bearer token" }, 401);
-    if (caller.kind === "runner") return json({ error: "forbidden" }, 403);
     return invite(request, env, apiKey, caller.userId, parts[2]!);
   }
 
@@ -289,13 +284,11 @@ export const MAX_NAME_LENGTH = 80;
 /** How long an expired invitation stays in the list. */
 const EXPIRED_INVITATION_DAYS = 30;
 
-/** The verified user, or the 401/403 to answer. Runner tokens never manage
- * accounts or orgs. */
+/** The verified user, or the 401 to answer. */
 const settingsCaller = async (request: Request, env: Env) => {
   const token = bearerFromRequest(request);
   const caller = token ? await verifyToken(env, token) : undefined;
   if (!caller) return json({ error: "invalid or missing bearer token" }, 401);
-  if (caller.kind === "runner") return json({ error: "forbidden" }, 403);
   return caller;
 };
 
@@ -617,8 +610,8 @@ const lockOrgs = async (env: Env, orgIds: readonly string[]): Promise<{ release:
   return { release };
 };
 
-/** The directory's part of a deletion: tombstoned (username retired, card
- * forgotten, step-up tickets gone) and the photo's and images' objects gone.
+/** The directory's part of a deletion: tombstoned (username retired, other
+ * rows gone) and the photo's and images' objects gone.
  * Failures are logged and left: the `user.deleted` webhook lands the
  * tombstone too, and a retry finishes it. */
 const tombstone = async (env: Env, user: WireProfile, photoKey: string | null): Promise<void> => {
@@ -627,8 +620,7 @@ const tombstone = async (env: Env, user: WireProfile, photoKey: string | null): 
   if (directory) {
     try {
       images = await directory.takeImages(user.id);
-      const username = await directory.remove(user, new Date().toISOString());
-      if (username) await forgetCard(username);
+      await directory.remove(user, new Date().toISOString());
     } catch (e) {
       console.warn("auth/me: directory tombstone failed", e instanceof Error ? e.name : "error");
     }
@@ -673,8 +665,8 @@ const finishDeleted = async (env: Env, userId: string, confirm: string): Promise
 
 /** Rename the caller in WorkOS, then in the directory right away (the same
  * upsert the `user.updated` webhook makes, so the later delivery is a no-op)
- * so their member card follows without waiting for it; and set their title,
- * which only the directory keeps. Either, or both. */
+ * so their username stays attributed without waiting for it; and set their
+ * title, which only the directory keeps. Either, or both. */
 const patchMe = async (request: Request, env: Env, url: URL, apiKey: string, userId: string): Promise<Response> => {
   const body = await bodyJson<Record<string, unknown>>(request);
   const hasName = !!body && typeof body === "object" && "name" in body;
@@ -705,10 +697,7 @@ const patchMe = async (request: Request, env: Env, url: URL, apiKey: string, use
   const directory = userDirectoryStub(env);
   if (directory) {
     try {
-      if (await directory.upsert(user)) {
-        const username = await directory.username(userId);
-        if (username) await forgetCard(username);
-      }
+      await directory.upsert(user);
     } catch (e) {
       // The webhook still lands it.
       console.warn("auth/me: directory update failed", e instanceof Error ? e.name : "error");

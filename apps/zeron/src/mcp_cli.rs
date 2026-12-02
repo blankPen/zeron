@@ -154,8 +154,8 @@ impl Mcp {
         Ok(serde_json::from_value(reply)?)
     }
 
-    /// The servers as they are now: the vault's listed again (another device
-    /// may have added or changed one), else what's known when it's offline.
+    /// The servers as they are now: listed again (another device may have
+    /// added or changed one), else what's known when it's offline.
     async fn snapshot(&self) -> anyhow::Result<McpServersSnapshot> {
         self.call(methods::REFRESH_MCP_SERVERS, &json!({})).await
     }
@@ -171,9 +171,9 @@ impl Mcp {
             .map(str::to_owned);
         let mut request = UpsertMcpServerRequest {
             enabled: Some(true),
-            // Kept in Zeron Vault when there is one (on every device), as
-            // Settings → MCP adds it; a stdio server is always this device's.
-            local_only: !snapshot.vault_available,
+            // Kept on this device, like Settings → MCP adds it; a stdio
+            // server is always this device's.
+            local_only: true,
             account_label: account.clone(),
             oauth_client_id: app.id.clone(),
             oauth_client_secret: app.secret.clone(),
@@ -481,10 +481,7 @@ fn confirm_remove(server: &McpServerView) -> anyhow::Result<bool> {
     if !std::io::stdin().is_terminal() {
         anyhow::bail!("Removing {name} takes a yes: run it again with --yes.");
     }
-    let from = match server.storage {
-        McpStorage::Vault => "from Zeron Vault, on every device",
-        McpStorage::Local => "from this device",
-    };
+    let from = "from this device";
     print!(
         "Remove {name} {from}? Agents lose {}, and its sign-in goes with it. [y/N] ",
         agent_name(server)
@@ -725,7 +722,6 @@ fn service_name(snapshot: &McpServersSnapshot, server: &McpServerView) -> String
 
 fn kept_in(server: &McpServerView) -> &'static str {
     match server.storage {
-        McpStorage::Vault => "in Zeron Vault",
         McpStorage::Local => "on this device",
     }
 }
@@ -785,7 +781,6 @@ fn list_text(snapshot: &McpServersSnapshot) -> String {
                         agent_name(server).to_owned(),
                         status_text(server).to_owned(),
                         match server.storage {
-                            McpStorage::Vault => "Zeron Vault".into(),
                             McpStorage::Local => "this device".into(),
                         },
                         server.id.clone(),
@@ -845,9 +840,6 @@ fn list_text(snapshot: &McpServersSnapshot) -> String {
                 preset.id, preset.name, preset.description
             ));
         }
-    }
-    if !snapshot.vault_available {
-        out.push_str("\nZeron Vault isn't available here (sign in to Zeron for it): servers are kept on this device.\n");
     }
     out
 }
@@ -1036,7 +1028,6 @@ mod tests {
     fn the_list_groups_a_service_s_accounts_and_offers_what_s_left() {
         let mut servers = servers();
         servers[0].status = McpServerStatus::Connected;
-        servers[0].storage = McpStorage::Vault;
         servers[1].status = McpServerStatus::Error;
         servers[1].last_error = Some("token expired".into());
         servers[2].enabled = false;
@@ -1049,7 +1040,6 @@ mod tests {
             ..Default::default()
         };
         let snapshot = McpServersSnapshot {
-            vault_available: true,
             presets: vec![
                 preset("linear", "Linear", false),
                 preset("notion", "Notion", false),
@@ -1063,7 +1053,7 @@ mod tests {
             list_text(&snapshot),
             "\
 SERVICE   ACCOUNT   AGENT NAME       STATUS         KEPT         ID
-Linear    Work      linear_work      connected      Zeron Vault  linear
+Linear    Work      linear_work      connected      this device  linear
           Personal  linear_personal  error          this device  linear-2
           token expired
 Context7  -         context7         off            this device  context7
@@ -1077,7 +1067,7 @@ Add with `zeron mcp add <id>`:
         let empty = McpServersSnapshot::default();
         assert_eq!(
             list_text(&empty),
-            "No MCP servers yet.\n\nZeron Vault isn't available here (sign in to Zeron for it): servers are kept on this device.\n"
+            "No MCP servers yet.\n"
         );
     }
 

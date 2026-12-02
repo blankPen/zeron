@@ -5,7 +5,7 @@
 -- edge to edge under the pointer): its project's tile, its title, where it
 -- ran, its harness and how long ago. Under the pointer a row's corner
 -- restores it or deletes it; its menu has both and Open. Delete all, at the title's end, asks once more, naming how many
--- (and the Cloud machines that go with them), and deletes the ones archived
+-- and deletes the ones archived
 -- as it was asked: one restored meanwhile stays.
 
 local ds = require("@ds")
@@ -52,13 +52,7 @@ local function project_of(id: string?): sessions.Project?
 	end
 	return nil
 end
--- A Cloud session's: its machine is its own (deleted with it), never named.
-function M.on_cloud(c: sessions.Chat): boolean
-	local d = device_of(c.device)
-	return string.sub(c.device or "", 1, 6) == "cloud-" or (d ~= nil and (d.cloud == true or d.platform == "cloud"))
-end
--- Where it ran: its project, and the computer (not a Cloud machine, nor
--- one no longer known).
+-- Where it ran: its project, and the computer (not one no longer known).
 function M.where(c: sessions.Chat): string
 	local parts: { string } = {}
 	local p = project_of(c.project)
@@ -66,7 +60,7 @@ function M.where(c: sessions.Chat): string
 		table.insert(parts, p.name)
 	end
 	local d = device_of(c.device)
-	if d and not M.on_cloud(c) then
+	if d then
 		table.insert(parts, d.name)
 	end
 	return table.concat(parts, " · ")
@@ -288,14 +282,9 @@ local function group(g: Group, _i: number, now: State<any>): Node
 	}
 end
 
--- Delete all's line: how many, and the Cloud machines that go with them.
-function M.delete_all_body(count: number, on_cloud: number): string
+-- Delete all's line: how many.
+function M.delete_all_body(count: number): string
 	local what = locale.s("settings.archived.sessions", { n = count })
-	if on_cloud == 1 and count == 1 then
-		what ..= locale.s("settings.archived.its_machine")
-	elseif on_cloud > 0 then
-		what ..= locale.s("settings.archived.machines", { n = on_cloud })
-	end
 	return locale.s("settings.archived.delete_all_body", { what = what })
 end
 
@@ -496,18 +485,7 @@ function M.view(): Node
 				on_click = delete_all,
 			},
 			body(function(): string
-				local ids = delete_all_ids:get()
-				local mine: { [string]: boolean } = {}
-				for _, id in ids do
-					mine[id] = true
-				end
-				local on_cloud = 0
-				for _, c in all() do
-					if mine[c.id] and M.on_cloud(c) then
-						on_cloud += 1
-					end
-				end
-				return M.delete_all_body(#ids, on_cloud)
+				return M.delete_all_body(#delete_all_ids:get())
 			end),
 		},
 	}

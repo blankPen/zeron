@@ -1,16 +1,14 @@
 /**
  * Which device a relayed request comes from (device-link.ts, R14): the edge
  * stamps `fromDevice` on a client's frames only when the dial proved its
- * device with its registered plugin key (or the bearer is a runner's), and
+ * device with its registered plugin key, and
  * never relays a `fromDevice` a client wrote itself.
  */
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Verified } from "../../src/auth";
-import { b64urlEncode } from "../../src/cloud/crypto";
-import { callerDevice, deviceLinkMessage, MAX_SKEW_MS } from "../../src/device-link";
+import { b64urlEncode } from "../../src/crypto";
+import { deviceLinkMessage, MAX_SKEW_MS } from "../../src/device-link";
 import { decodeDeviceFrame, encodeDeviceFrame, type DeviceFrameHeader } from "../../src/device-room";
-import type { Env } from "../../src/env";
 import { PLUGIN_KEY_PROOF_PREFIX } from "../../src/plugin-keys";
 import { MAX_LIVE_STEP_UPS, STEP_UP_TTL_MS, newStepUpToken, stepUpHash } from "../../src/step-up";
 
@@ -128,12 +126,5 @@ describe("relay device stamp", () => {
     const theirKey = await registered(intruder, "laptop-x");
     expect((await dial(intruder, target, `role=client&connId=cx&${await proofQuery(theirKey, "laptop-x", target, "cx")}`)).status).toBe(403);
     h.ws.close();
-  });
-
-  it("takes a runner's device from its verified token", async () => {
-    const url = new URL("https://edge.test/device/d/ws?callerDevice=forged");
-    const runner: Verified = { userId: "user_r", kind: "runner", deviceId: "cloud-7" };
-    expect(await callerDevice(env as unknown as Env, runner, url, "d", "c1")).toBe("cloud-7");
-    expect(await callerDevice(env as unknown as Env, { userId: "user_r", kind: "user" }, url, "d", "c1")).toBeUndefined();
   });
 });

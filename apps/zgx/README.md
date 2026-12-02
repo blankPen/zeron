@@ -4,8 +4,7 @@ Zeron's desktop app, built on [zgx](https://zgx.zeron.sh). The interface is
 Luau (`ui/`): it hot-reloads as it is saved, keeping its state, so most work
 never rebuilds Rust. The Rust host (`src/main.rs`) makes windows, registers
 fonts, answers the scripts' actions, and speaks to a Zeron engine
-(`src/engine/`), which owns the account, this machine's agents, plugins, and
-GitHub for Cloud.
+(`src/engine/`), which owns the account, this machine's agents, and plugins.
 
 Subsystem guides: [Composer](docs/composer.md) · [Plugins](docs/plugins.md) ·
 [Templates](docs/templates.md) · [Themes](docs/themes.md) · [i18n](docs/i18n.md).
@@ -132,7 +131,6 @@ ui/
     decode.luau      a screen decoding out of characters (layer shader): transitions
     onboarding_frame.luau  setup's window and its steps (ds.Onboarding: Frame,
                      Step and its footer pills, Form)
-    card_wall.luau   columns of member cards drifting beside a screen's words
   screens/
     onboarding/      init.luau (the steps in ds.Onboarding.Frame), state.luau,
                      actions.luau, one module per step: signin first
@@ -151,8 +149,8 @@ ui/
     templates/       Settings → Templates UI (never overridden by templates)
     themes/          Settings → Themes UI
     settings/        Settings' pages (General, Appearance, Notifications, Files,
-                     Profile, Providers, Devices, Members, Cloud, Billing, Voice,
-                     Appshots, Shortcuts, Archived, About & updates, …)
+                     Profile, Providers, Devices, Voice, Appshots, Shortcuts,
+                     Archived, About & updates, …)
   assets/            art, icons (paths resolve from ui/)
 plugins-builtin/     built-in plugins shipped with the app (git, github, parallax-scenes)
 plugins-dev/         example plugins and staging rig
@@ -274,14 +272,14 @@ scene, at a rect the intro picks (`prepare`, staged while only the drift
 moves). The scene is opaque there, so the window's first frame and macOS's
 open animation stay hidden. The intro draws setup's first screen, sign-in,
 over that rect: the same `@screens/onboarding` module in the same theme.
-The moment is built round sign-in's member card:
+The moment is built round setup's window:
 
 - A still picture of the scene, taken at the click, closes onto the
   window's rounded rect through characters from the screen's edges inward
   (`decode.collapse`): the sunrise's light ends at the window's edge.
-- Sign-in decodes out of the same characters from its card outward
-  (`decode.shader`, opened off-centre, `decode.full`): the card's sky is
-  drawn in them, so the sea's glyphs settle into the card first.
+- Sign-in decodes out of the same characters from the window's middle out
+  (`decode.shader`, opened off-centre, `decode.full`): the screen spreads
+  from its words.
 - "Your agents, anywhere.", "Get started" (ds.Onboarding.WayIn, the
   forward pill in glass) and the agents are in that picture too (it is the
   window as last shown, `snapshot`), so the live ones stop drawing as it
@@ -290,10 +288,8 @@ The moment is built round sign-in's member card:
   copies doubled behind them.
 - The decoded screen fades onto the real window, which shows the same
   pixels: while the host's `onboarding.arrived` is false, setup holds its
-  card wall at its start and its frame opaque, and the cards' art drifts by
-  the clock, so both copies are on one frame. The host sets it at `done`:
-  the card catches the light once, the wall starts drifting and a frosted
-  window clears to its glass.
+  screen still and its frame opaque, so both copies are on one frame. The
+  host sets it at `done`: a frosted window clears to its glass.
 
 The collapse runs on a still picture, never on the live scene: a layer
 shader over the live scene would push it through an offscreen layer every

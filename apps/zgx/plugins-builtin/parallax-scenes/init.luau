@@ -1,5 +1,5 @@
 --!strict
--- Parallax scenes: Zeron's member-card scenes behind a new chat, each
+-- Parallax scenes: Zeron's painted scenes behind a new chat, each
 -- layer shifting against the pointer by its depth (the sky still, what is
 -- nearest moving most), settling back as it leaves.
 --

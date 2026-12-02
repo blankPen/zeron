@@ -355,7 +355,7 @@ pub fn expose_own(host: &ScriptHost, id: &str) {
 
 /// The plugin watches on connection `rpc`. The engine answers them (and
 /// every plugin call) `setup_incomplete` while the account's setup isn't
-/// finished (no organization chosen): then they're asked again once it is
+/// finished: then they're asked again once it is
 /// (`auth::set_up`), on the same connection, so plugins load as setup
 /// finishes, with no relaunch. Settings → Plugins says so meanwhile.
 /// How long a launch waits for an engine already running to say which
@@ -1612,8 +1612,8 @@ impl Bridge {
 
     /// `blame`, after this turn.
     /// A plugin watch answered `setup_incomplete`: Settings → Plugins says
-    /// to finish setting up, and once the account is set up (an
-    /// organization chosen) it's watched `again`, and the list follows.
+    /// to finish setting up, and once the account is set up it's watched
+    /// `again`, and the list follows.
     fn wait_for_setup(self: &Rc<Self>, again: crate::engine::rpc::Again) {
         if self.state.get() != "setup" {
             eprintln!("zeron-zgx: plugins: waiting for the account's setup to be finished");
@@ -3727,7 +3727,7 @@ pub fn slug(name: &str) -> String {
 }
 
 /// A template call: asked again once the account's setup is finished if
-/// the engine answered `setup_incomplete` (no organization chosen yet), so
+/// the engine answered `setup_incomplete`, so
 /// the templates page works as soon as setup does.
 async fn template_call(method: &str, params: Json) -> Result<Json, String> {
     crate::auth::after_setup(|| call(method, params.clone())).await

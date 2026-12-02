@@ -257,16 +257,6 @@ ui.command { id = "side_elsewhere", title = "A side chat on the devbox", run = f
 	table.insert(children, { id = "side-box", parent = "chat-1", title = "Try it on the devbox", device = "box", updated = NOW - 10, created = NOW - 20, agent = "claude" })
 	publish()
 end }
--- Several side chats on Cloud, each on its own Cloud sandbox device (plus
--- one whose sandbox device is gone): they group together as one Cloud group.
-ui.command { id = "side_cloud", title = "Side chats on Cloud sandboxes", run = function()
-	table.insert(extra_devices, { id = "cloud-1", name = "Cloud session", platform = "cloud", here = false, online = true, cloud = true })
-	table.insert(extra_devices, { id = "cloud-2", name = "Cloud session", platform = "cloud", here = false, online = false, cloud = true })
-	table.insert(children, { id = "side-c1", parent = "chat-1", title = "Cloud run one", device = "cloud-1", updated = NOW - 5, created = NOW - 15, agent = "claude" })
-	table.insert(children, { id = "side-c2", parent = "chat-1", title = "Cloud run two", device = "cloud-2", updated = NOW - 12, created = NOW - 22, agent = "claude" })
-	table.insert(children, { id = "side-c3", parent = "chat-1", title = "Cloud run archived sandbox", device = "cloud-gone", updated = NOW - 18, created = NOW - 28, agent = "claude" })
-	publish()
-end }
 ui.command { id = "box_project", title = "The project on the devbox too", run = function()
 	box_project = true
 	publish()

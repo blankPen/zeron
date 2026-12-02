@@ -1,7 +1,6 @@
-//! Settings' calls (ui/screens/settings): the account's profile and its
-//! organization on the edge, as the account (src/auth.rs's bearer), and this
-//! Mac's settings the engine keeps (commit credit, where worktrees go, which
-//! model names threads). Each rejects with an outcome word as its `message`
+//! Settings' calls (ui/screens/settings): the account's profile on the edge,
+//! as the account (src/auth.rs's bearer), and this Mac's settings the engine
+//! keeps (commit credit, where worktrees go, which model names threads). Each rejects with an outcome word as its `message`
 //! (offline, signed_out, refused, invalid, self, not_found, rate_limited,
 //! failed).
 //!
@@ -30,9 +29,8 @@
 //!                                       back; it answers {ok, error?}). Refused
 //!                                       step_up_required until
 //!                                       you've just signed in again (R16: no
-//!                                       local agent can delete it), last_admin
-//!                                       while you're the only admin of an org
-//!                                       others are in, busy, try_again
+//!                                       local agent can delete it), last_admin,
+//!                                       busy, try_again
 //!   account.delete_signed_in({ confirm }) the same after signing in again: the
 //!                                       engine's sign-in page (`StepUp`) opened
 //!                                       in the browser, then the deletion
@@ -49,15 +47,6 @@
 //!                                         and those added on other devices
 //!                                         since this one last looked
 //!   account.revoke_key(key)             one of them revoked
-//!   account.members(organization_id)    { { id, name, email, role, you,
-//!                                         avatar?, username?, joined_at? } }
-//!   account.remove_member({ organization_id, id })
-//!   account.set_role({ organization_id, id, role })
-//!   account.invitations(organization_id) { { id, email, state, expires_at,
-//!                                         created_at } }
-//!   account.revoke_invite({ organization_id, id })
-//!   account.resend_invite({ organization_id, id })
-//!   account.rename_org({ organization_id, name })
 //!   settings.engine({ method, params })  one of the engine's settings
 //!                                         methods (ENGINE_METHODS), its answer
 //!   notifications.get / .set({ desktop?, background_only?, agent_updates? })
@@ -70,15 +59,12 @@
 //!                                       decode first: { path, name, w, h }
 //!   wallpaper.forget({ path })          a copy `keep` made, removed (nothing
 //!                                       outside that folder is touched)
-//!
-//! An id here is a membership's or an invitation's: no account's id reaches
-//! the scripts.
 
 use serde_json::{Value as Json, json};
 use zgx_desktop::WindowContext;
 use zgx_script::{ScriptHost, Value};
 
-use crate::auth::{edge, edge_bytes, encode_path, text};
+use crate::auth::{edge, edge_bytes, text};
 use crate::engine;
 use crate::plugins::{json_value, value_json};
 
@@ -232,37 +218,6 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
                 .map(|_| Value::Bool(true))
                 .map_err(|error| engine::outcome(&error).into())
         } }
-    });
-    host.async_action("account.members", |org| {
-        let path = format!("/auth/orgs/{}/members", encode_path(&text(&org)));
-        { let allowed = crate::plugins::preview::refuse("account.members"); async move { allowed?; list(path, "members").await } }
-    });
-    host.async_action("account.invitations", |org| {
-        let path = format!("/auth/orgs/{}/invitations", encode_path(&text(&org)));
-        { let allowed = crate::plugins::preview::refuse("account.invitations"); async move { allowed?; list(path, "invitations").await } }
-    });
-    host.async_action("account.remove_member", |args| {
-        let path = item(&args, "members", None);
-        { let allowed = crate::plugins::preview::refuse("account.remove_member"); async move { allowed?; done("DELETE", path, None).await } }
-    });
-    host.async_action("account.set_role", |args| {
-        let path = item(&args, "members", None);
-        let body = json!({ "role": args.field("role").map(text).unwrap_or_default() });
-        { let allowed = crate::plugins::preview::refuse("account.set_role"); async move { allowed?; done("PATCH", path, Some(body)).await } }
-    });
-    host.async_action("account.revoke_invite", |args| {
-        let path = item(&args, "invitations", None);
-        { let allowed = crate::plugins::preview::refuse("account.revoke_invite"); async move { allowed?; done("DELETE", path, None).await } }
-    });
-    host.async_action("account.resend_invite", |args| {
-        let path = item(&args, "invitations", Some("resend"));
-        { let allowed = crate::plugins::preview::refuse("account.resend_invite"); async move { allowed?; done("POST", path, None).await } }
-    });
-    host.async_action("account.rename_org", |args| {
-        let org = args.field("organization_id").map(text).unwrap_or_default();
-        let path = format!("/auth/orgs/{}", encode_path(&org));
-        let body = json!({ "name": args.field("name").map(text).unwrap_or_default() });
-        { let allowed = crate::plugins::preview::refuse("account.rename_org"); async move { allowed?; done("PATCH", path, Some(body)).await } }
     });
     // Banners are the engine's (crates/engine desktop_notify): it reads
     // these three from `ui-settings.json` in its data folder whenever one
@@ -553,18 +508,6 @@ fn sound_file(data: &[u8]) -> Option<std::path::PathBuf> {
     Some(path)
 }
 
-/// `/auth/orgs/{organization_id}/{kind}/{id}[/{then}]`.
-fn item(args: &Value, kind: &str, then: Option<&str>) -> String {
-    let org = args.field("organization_id").map(text).unwrap_or_default();
-    let id = args.field("id").map(text).unwrap_or_default();
-    let mut path = format!("/auth/orgs/{}/{kind}/{}", encode_path(&org), encode_path(&id));
-    if let Some(then) = then {
-        path.push('/');
-        path.push_str(then);
-    }
-    path
-}
-
 thread_local! {
     /// Which wait for a sign-in again is the live one: cancelling moves it on.
     static STEP_UP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -782,26 +725,6 @@ fn square_png_at(path: &str, x: f64, y: f64, side: f64, sides: &[u32]) -> Result
 
 /// A list the edge answers under `key`, its fields as the scripts read them
 /// (snake_case).
-async fn list(path: String, key: &str) -> Result<Value, String> {
-    match edge("GET", path, None).await? {
-        (200, body) => {
-            let items: Vec<Value> = body[key]
-                .as_array()
-                .map(|items| items.iter().map(|item| json_value(&snake(item))).collect())
-                .unwrap_or_default();
-            Ok(Value::List(items.into()))
-        }
-        (status, body) => Err(outcome(status, &body).into()),
-    }
-}
-
-/// A change: nil once made.
-async fn done(method: &'static str, path: String, body: Option<Json>) -> Result<Value, String> {
-    match edge(method, path, body).await? {
-        (200, _) => Ok(Value::Nil),
-        (status, body) => Err(outcome(status, &body).into()),
-    }
-}
 
 /// `PluginSigningKey {keys: true}`'s answer as the scripts read it: each
 /// key's row in snake_case with its times in seconds (the engine's are ms),

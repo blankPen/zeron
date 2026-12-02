@@ -72,7 +72,8 @@ pub struct SessionRow {
     pub device_id: String,
     pub device_name: Option<String>,
     pub device_online: bool,
-    /// Runs on its own Cloud machine (which a send wakes).
+    /// Runs on a Cloud machine of its own (a legacy Cloud device row: the
+    /// sandbox is gone, so such a row is only ever read, never made).
     pub is_cloud: bool,
     pub harness: Option<String>,
     pub harness_label: Option<String>,
@@ -151,10 +152,9 @@ pub struct ProjectView {
     pub device_id: String,
     pub device_name: Option<String>,
     pub device_online: bool,
-    /// Lives on Cloud alone: a GitHub repository each session clones.
+    /// Lives on Cloud alone (a legacy Cloud device row).
     pub is_cloud: bool,
-    /// The GitHub repository (`owner/name`) behind it, when known: Cloud
-    /// can run its sessions when it reaches it.
+    /// The GitHub repository (`owner/name`) behind it, when known.
     pub github_repo: Option<String>,
     pub git_detected: bool,
     pub created_at_ms: i64,
@@ -231,8 +231,8 @@ pub struct WorkspaceSnapshot {
     pub pull_requests: PullRequestGroups,
     pub archived: Vec<Arc<SessionRow>>,
     pub devices: Vec<DeviceView>,
-    /// Cloud's per-session machines: never listed, but a chat hosted on one
-    /// still needs its version and capabilities.
+    /// Cloud's per-session machines (legacy rows): never listed, but a chat
+    /// hosted on one still needs its version and capabilities.
     cloud_machines: Vec<DeviceView>,
     /// Every chat row (archived and children included), by id.
     pub sessions: HashMap<String, Arc<SessionRow>>,
@@ -369,8 +369,9 @@ pub(crate) fn device_display_name(device: &Device) -> Option<String> {
 
 const CLOUD_NAME: &str = "Cloud";
 
-/// A Cloud device: the logical one Cloud projects belong to, or a session's
-/// own machine.
+/// A Cloud device row: the logical one Cloud projects belong to, or a
+/// session's own machine. Nothing makes one any more; the rows only outlive
+/// the sandbox in old registries, and the view still reads them as Cloud.
 pub(crate) fn is_cloud_device(device_id: &str) -> bool {
     device_id.starts_with(zeron_proto::CLOUD_DEVICE_PREFIX)
 }

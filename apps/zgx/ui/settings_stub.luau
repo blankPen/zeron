@@ -1,19 +1,16 @@
 -- Settings' host calls, answered here as the host would (no engine or edge
--- in a test host): your profile and card, your organization, its members
--- and invitations, this computer's engine settings and banners. The shell's
--- fixture requires it, so Settings' pages build headless; the tests drive
--- it (tests/settings_in_place.test.luau).
+-- in a test host): your profile and username, this computer's engine
+-- settings and banners. The shell's fixture requires it, so Settings' pages
+-- build headless; the tests drive it (tests/settings_in_place.test.luau).
 --
 -- What was asked, in order, is `settings_stub_calls` (a state, "name" or
 -- "name:detail" each). `ui.command`s change the data as the edge would on
 -- its own, or make the next change fail:
---   settings_stub.sign_in          signed in as Ada, in org_1 (else signed out)
+--   settings_stub.sign_in          signed in as Ada (else signed out)
 --   settings_stub.restoring        the engine hasn't answered yet
 --   settings_stub.signed_out       the engine says signed out
 --   settings_stub.open_account     a way in to `settings/account` (a link)
---   settings_stub.member_joins     someone accepts an invitation
 --   settings_stub.refuse_next      the next change is refused ("refused")
---   settings_stub.not_admin        you're a member, not an admin, from now on
 --   settings_stub.signed_in_again  the browser sign-in a delete waits on lands
 
 local host = require("@app/screens/settings/host")
@@ -25,7 +22,6 @@ local M = {}
 local calls = ui.state("settings_stub_calls", {} :: { string })
 local voice = ui.state("settings_stub_voice", { cohere = "absent", supported = true } :: any)
 local refuse = ui.state("settings_stub_refuse", false)
-local role = ui.state("settings_stub_role", "admin")
 local about_next = ui.state("settings_stub_about_next", "ok")
 local delete_word = ui.state("settings_stub_delete_word", "ok")
 -- What a delete after signing in again answers: "ok", "wait" (until
@@ -97,27 +93,8 @@ local function change(value: any): any
 end
 
 local me = { first_name = "Ada", last_name = "Lovelace", name = "Ada Lovelace", email = "ada@example.net" }
-local card: api.Card = {
-	username = "ada",
-	first_name = "Ada",
-	number = 1815,
-	joined_on = "2026-10-31",
-	badges = {},
-	scene = 0,
-	holo = "glyph",
-	sky = 0,
-}
-local members = {
-	{ id = "om_ada", name = "Ada Lovelace", email = "ada@example.net", role = "admin", you = true, username = "ada" },
-	{ id = "om_grace", name = "Grace Hopper", email = "grace@example.net", role = "member" },
-	{ id = "om_alan", name = "Alan Turing", email = "alan@example.net", role = "member" },
-}
-local invitations = {
-	{ id = "inv_1", email = "edsger@example.net", state = "pending", created_at = "2026-10-30T10:00:00Z" },
-	{ id = "inv_2", email = "barbara@example.net", state = "expired", created_at = "2026-10-01T10:00:00Z" },
-}
 local engine: { [string]: any } = {
-	GetCommitCredit = { enabled = false, cloud = false },
+	GetCommitCredit = { enabled = false },
 	GetAsyncDelegation = { enabled = false, chosen = false },
 	GetWorktreeSettings = {
 		settings = { useCustomDirectory = false },
@@ -131,15 +108,6 @@ local engine: { [string]: any } = {
 	GetBackgroundSettings = { keepRunningAfterQuit = true },
 }
 local banners = { desktop = true, background_only = true, agent_updates = true }
-
-local function find(list: { any }, id: string): number?
-	for i, item in list do
-		if item.id == id then
-			return i
-		end
-	end
-	return nil
-end
 
 local answers: { [string]: (arg: any) -> any } = {
 	["account.me"] = function()
@@ -172,7 +140,7 @@ local answers: { [string]: (arg: any) -> any } = {
 	end,
 	-- Profile's title, photo and deleting the account, as the edge answers
 	-- (src/settings.rs). `settings_stub_delete_word`: what the next delete
-	-- answers ("ok", or a refusal like "last_admin");
+	-- answers ("ok", or a refusal like "failed");
 	-- `settings_stub_photo_word`: the next photo upload's.
 	["account.set_title"] = function(title: string)
 		local r = change(nil)
@@ -246,59 +214,6 @@ local answers: { [string]: (arg: any) -> any } = {
 		end
 		return settled(true)
 	end,
-	["account.members"] = function()
-		local out = {}
-		for _, m in members do
-			table.insert(out, table.clone(m))
-		end
-		return settled(out)
-	end,
-	["account.invitations"] = function()
-		if role:peek() ~= "admin" then
-			return settled(nil, "refused")
-		end
-		local out = {}
-		for _, i in invitations do
-			table.insert(out, table.clone(i))
-		end
-		return settled(out)
-	end,
-	["account.remove_member"] = function(arg: any)
-		local r = change(nil)
-		if not r.error then
-			local at = find(members, arg.id)
-			if at then
-				table.remove(members, at)
-			end
-		end
-		return r
-	end,
-	["account.set_role"] = function(arg: any)
-		local r = change(nil)
-		if not r.error then
-			local at = find(members, arg.id)
-			if at then
-				members[at].role = arg.role
-			end
-		end
-		return r
-	end,
-	["account.revoke_invite"] = function(arg: any)
-		local r = change(nil)
-		if not r.error then
-			local at = find(invitations, arg.id)
-			if at then
-				table.remove(invitations, at)
-			end
-		end
-		return r
-	end,
-	["account.resend_invite"] = function()
-		return change(nil)
-	end,
-	["account.rename_org"] = function()
-		return change(nil)
-	end,
 	["settings.engine"] = function(arg: any)
 		local m = arg.method
 		if string.sub(m, 1, 3) == "Set" then
@@ -314,7 +229,7 @@ local answers: { [string]: (arg: any) -> any } = {
 			if m == "SetAsyncDelegation" then
 				engine[get] = { enabled = arg.params.enabled, chosen = true }
 			elseif m == "SetCommitCredit" then
-				engine[get] = { enabled = arg.params.enabled, cloud = false }
+				engine[get] = { enabled = arg.params.enabled }
 			elseif m == "SetWorktreeSettings" then
 				local w = table.clone(engine[get])
 				w.settings = arg.params
@@ -437,8 +352,7 @@ end
 
 -- The account's own calls (account/api), the same way.
 local apis = api :: any
--- (No username yet: a card's art is WebP, which a headless host can't
--- draw, so Profile shows the way to one.)
+-- (No username yet.)
 apis.username = function(): any
 	log("account.username")
 	return settled(nil)
@@ -447,70 +361,10 @@ apis.check = function(name: string): any
 	log(`account.check_username:{name}`)
 	return settled({ available = true })
 end
-apis.card = function(name: string): any
-	log(`account.card:{name}`)
-	return settled(table.clone(card))
-end
-apis.orgs = function(): any
-	log("account.orgs")
-	return settled({ { id = "om_ada", organization_id = "org_1", name = "Analytical Engines", role = role:peek() } })
-end
-apis.invite = function(_org: string, emails: { string }): any
-	log(`account.invite:{#emails}`)
-	if refuse:peek() then
-		refuse:set(false)
-		return settled(nil, "refused")
-	end
-	local sent, failed = {}, {}
-	for _, e in emails do
-		if string.find(e, "taken", 1, true) then
-			table.insert(failed, { email = e, error = "exists" })
-		else
-			table.insert(sent, e)
-			table.insert(invitations, 1, { id = `inv_{e}`, email = e, state = "pending", created_at = "2026-10-31T10:00:00Z" })
-		end
-	end
-	return settled({ sent = sent, failed = failed })
-end
 -- This computer's agents and another device's (account/agents): one each, so
 -- a switch of device shows whose.
 local agents = require("@account/agents")
 local function agents_of(target: string?): any
-	-- Cloud (the engine answers for it from the vault): Claude Code and
-	-- Codex, always installed; Codex with an account, so on. Muse Code
-	-- signs in there as on a computer. Its keys, a row per vendor, as the
-	-- engine lists them.
-	if target == "cloud" then
-		-- As the engine lists Cloud's cards: every agent's accounts by the
-		-- group they fill, each group with its sign-in and its API key.
-		local function one(id: string, name: string, mark: string, group: any, accounts: { any }): any
-			group.accounts = accounts
-			return {
-				id = id,
-				name = name,
-				mark = mark,
-				installed = true,
-				can_install = false,
-				can_add = true,
-				enabled = #accounts > 0,
-				version = nil,
-				installing = false,
-				login = "idle",
-				accounts = accounts,
-				groups = { group },
-			}
-		end
-		local codex = { { id = "c1", email = "ada@example.com", plan = "Pro", session = 0.1, week = 0.2, active = true } }
-		return {
-			state = "ready",
-			target = target,
-			list = {
-				one("claude-code", "Claude Code", "claude", { id = "anthropic", name = "Anthropic", login = "Claude Code", key = "Anthropic" }, {}),
-				one("codex", "Codex", "openai", { id = "openai", name = "OpenAI", login = "Codex", key = "OpenAI" }, codex),
-				one("muse", "Muse Code", "muse", { id = "meta", name = "Meta", login = "Muse Code", key = "Meta" }, {}),
-			},
-		}
-	end
 	local name = if target then "Codex" else "Claude Code"
 	local id = if target then "codex" else "claude-code"
 	return {
@@ -559,7 +413,7 @@ local function set_login(id: string, login: string, account: any?)
 	now.list = list
 	agents.now:set(now)
 end
--- A key added on a card: kept (Cloud's vault, or this Mac's agent).
+-- A key added to this Mac's agent: kept.
 agent_stub.add_key = function(id: string, provider: string, _key: string, _name: string?): any
 	log(`agents.add_key:{id}:{provider}`)
 	local p = {}
@@ -619,21 +473,6 @@ ui.command {
 }
 
 ui.command {
-	id = "settings_stub.member_joins",
-	title = "A member joins",
-	run = function()
-		table.insert(members, { id = "om_edsger", name = "Edsger Dijkstra", email = "edsger@example.net", role = "member" })
-		local at = find(invitations, "inv_1")
-		if at then
-			table.remove(invitations, at)
-		end
-		-- (The page asks again: the edge doesn't tell.)
-		local store = require("@app/screens/settings/store")
-		store.load_members()
-		store.load_invitations()
-	end,
-}
-ui.command {
 	id = "settings_stub.signed_in_again",
 	title = "Signed in again in the browser",
 	run = function()
@@ -648,7 +487,6 @@ ui.command {
 			state = "signed_in",
 			env = "staging",
 			user = { id = "user_ada", email = "ada@example.net", first_name = "Ada" },
-			organization_id = "org_1",
 		} :: any)
 	end,
 }
@@ -702,17 +540,7 @@ ui.command {
 		refuse:set(true)
 	end,
 }
-ui.command {
-	id = "settings_stub.not_admin",
-	title = "Not an admin",
-	run = function()
-		role:set("member")
-	end,
-}
 
--- Cloud, Billing and GitHub for Cloud (Settings → Cloud and → Billing),
--- the same way: none until `cloud_stub.offer`.
-require("./cloud_stub")
 -- The ACP registry's agents (Settings → Providers → Add an agent).
 require("./registry_stub")
 

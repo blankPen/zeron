@@ -11,9 +11,8 @@ owner has decided:
 
 - The relay just relays. Chats hosted on a user's own device aren't stored on
   the server.
-- Cloud-hosted chats do store, so a chat can be loaded while its machine sleeps.
-- No backups for non-Cloud chats. With a laptop off, other devices see only what
-  they already synced.
+- No backups. With a laptop off, other devices see only what they already
+  synced.
 - The sidebar stays stored, with less churn.
 - The DO relays and holds the offline queue. Direct peer-to-peer links are parked: see
   [Direct links, parked](#direct-links-parked).
@@ -194,24 +193,14 @@ already has. It stays supported in generation 3. A device counts as socketless o
 keep failing while HTTPS works, which rules out a laptop asleep. Its reads then say so, and a host on
 such a network stops relaying and goes back to stored rows.
 
-## Cloud checkpoints
-
-Cloud hosts relay their ops like any host and also store a checkpoint through the
-existing `POST /checkpoint`:
-
-- at turn end, approximated by 3 s without a local commit, at least 10 s apart;
-- about every 60 s during a long turn;
-- before sleep, with sleep refused unless the checkpoint lands within 20 s.
-
-A Cloud host's socket stays open and its handle stays in memory until its checkpoint covers its doc.
-A failed checkpoint backs off from 2 s to 5 minutes, because each try is a full export and upload.
-
-These checkpoints pass `atFloor=1`, so the DO uses its own current floor and they prune
-nothing. A device opening a sleeping Cloud chat gets the checkpoint from the DO, and
-a message sent to it queues and wakes it, the same as any offline host.
+## Checkpoints
 
 Device-hosted chats post no checkpoints in generation 3 unless an old client needs
-one, and they stop needing the nightly backup, since their rooms stop changing.
+one, and they stop needing the nightly backup, since their rooms stop changing. A
+checkpoint a host does post, through the existing `POST /checkpoint`, passes
+`atFloor=1`, so the DO uses its own current floor and it prunes nothing. A failed
+checkpoint backs off from 2 s to 5 minutes, because each try is a full export and
+upload.
 
 ### Only a checkpoint that moves forward
 
@@ -222,8 +211,7 @@ all. A host posts one only after this process has seen its doc catch up with the
 refuses one with an empty version over an existing checkpoint, or one whose version doesn't
 include the stored one (`409 stale`, after which the host reads what the room has). A version vector is the
 only thing the DO decodes, and only to compare. A chat over the size limit gets a `413`, stops
-being retried against the sleep gate, and logs: refusing to sleep would only keep the machine
-billing, and no checkpoint will ever land.
+being retried, and logs: no checkpoint will ever land.
 
 ## The room's memory of relaying
 
@@ -348,7 +336,7 @@ separate, later decision with its own review.
 | Viewer's `delivered` is lost | The row is redelivered next join. Import is a no-op. |
 | Chat moves to a new host | The new host reads the queue and acks. Sync is symmetric, so it also collects what the old host published. |
 | Edge flag turned off while hosts are in relay mode | `state` loses `relay`, the host follows the downgrade rule, and queued rows move into `rows` once its heal lands. |
-| A checkpoint keeps failing | Retried with backoff. Until it lands, old readers stay behind, a downgrade can't finish and a Cloud machine won't sleep. A chat too big to checkpoint is the exception: it doesn't hold the socket or the sleep, and logs. A snapshot over the room's 32 MiB isn't sent at all (the room only refuses it after receiving all of it), and once the room has refused a chat's checkpoint as too big its relay checkpoints stop. Flips stop at 24 MiB so this should only be reachable by one huge update. |
+| A checkpoint keeps failing | Retried with backoff. Until it lands, old readers stay behind and a downgrade can't finish. A chat too big to checkpoint is the exception: it doesn't hold the socket, and logs. A snapshot over the room's 32 MiB isn't sent at all (the room only refuses it after receiving all of it), and once the room has refused a chat's checkpoint as too big its relay checkpoints stop. Flips stop at 24 MiB so this should only be reachable by one huge update. |
 | Oversized update | The existing row cap and rejection path still apply to stored paths. A `relay` or `syncData` frame over the cap is refused by the runtime; VV sync re-fragments it. |
 
 ## Latency
@@ -413,7 +401,7 @@ Moving fields to live-only frames is riskier, for these reasons:
 Done on a deployed test worker with real engines on real networks (2026-11-06 and 07): latency per
 the table above, network failures with recovery, restarts of every role, the room dropped,
 released v0.2.137 and v0.2.116 in the account, the offline queue including a host change, local-first after
-SIGKILL, a real Cloud machine, and chaos with real `gpt-6.1-terra` turns.
+SIGKILL, and chaos with real `gpt-6.1-terra` turns.
 
 Still needed, in this order:
 
@@ -484,7 +472,7 @@ leaves every chat on stored rows, exactly as before (`relay_layer_on` in `crates
 **Known limits:**
 
 - A device that opens a chat for the first time writes two metadata ops of its own (`SessionDoc::init`),
-  which go out as one queue row. It doesn't wake a sleeping Cloud machine (checked for 150 s), and the
+  which go out as one queue row. It doesn't wake an idle host (checked for 150 s), and the
   host imports it as a no-op when it next wakes. On generation 2 the same open stores one row.
 
 - A viewer on a chat whose host has no socket and no wake route stays where it is.

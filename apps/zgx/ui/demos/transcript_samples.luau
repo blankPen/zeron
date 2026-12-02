@@ -229,7 +229,7 @@ local TOOLS: { { { any } } } = {
 local ATTACH: { [number]: { any } } = {
 	[9] = { { kind = "file", name = "crash-2026-10-29.log", meta = "Log · 3 KB" } },
 	[10] = {
-		{ kind = "image", name = "Light theme.png", src = "assets/cards/forest/back.webp" },
+		{ kind = "image", name = "Light theme.png", src = "assets/pictures/wide.png" },
 		{ kind = "image", name = "Dark theme.png", src = "assets/art/plate-1-night.jpg" },
 	},
 	[11] = { { kind = "file", name = "transcript-port-plan.md", meta = "Markdown · 2 KB" } },

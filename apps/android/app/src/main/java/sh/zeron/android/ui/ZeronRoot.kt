@@ -98,9 +98,6 @@ object Routes {
     const val VOICE = "voice"
     const val VOICE_SETTINGS = "voice-settings"
     const val PROVIDERS = "providers?target={target}"
-    const val CLOUD = "cloud"
-    const val BILLING = "billing"
-    const val CLOUD_REPOS = "cloud-repos"
     const val ACCOUNTS = "accounts/{target}?signin={signin}"
     const val WELCOME = "welcome?step={step}"
     const val TERMINAL = "terminal/{chat}?id={id}"
@@ -152,14 +149,10 @@ private fun MainNav(model: AppModel) {
             "archived" -> nav.navigate(Routes.ARCHIVED)
             "chat" -> open(route.removePrefix("chat:"))
             "welcome" -> nav.navigate(Routes.welcome(parts.getOrNull(1)))
-            // Cloud pages straight away (screenshots, tests): `cloud` · `cloud:billing` ·
-            // `cloud:repos` · `billing` · `providers[:cloud|:<device id>]` · `accounts:<target>`.
-            "cloud", "billing", "providers", "accounts" -> {
+            // Providers and an agent's accounts straight away (screenshots, tests):
+            // `providers[:<device id>]` · `accounts:<target>`.
+            "providers", "accounts" -> {
                 val target = when {
-                    parts[0] == "cloud" && parts.getOrNull(1) == "billing" -> Routes.BILLING
-                    parts[0] == "cloud" && parts.getOrNull(1) == "repos" -> Routes.CLOUD_REPOS
-                    parts[0] == "cloud" -> Routes.CLOUD
-                    parts[0] == "billing" -> Routes.BILLING
                     parts[0] == "providers" -> Routes.providers(parts.getOrNull(1))
                     else -> Routes.accounts(route.removePrefix("accounts:"), signIn = false)
                 }
@@ -204,7 +197,6 @@ private fun MainNav(model: AppModel) {
             openCompanion = companionPending?.takeIf { id == launchChat }?.also { companionPending = null },
             sendOnOpen = sendPending?.takeIf { id == launchChat }?.also { sendPending = null },
             onOpenAccounts = { target, signIn -> nav.navigate(Routes.accounts(target.encode(), signIn)) },
-            onOpenBilling = { if (wide) shell.settings = Routes.BILLING else nav.navigate(Routes.BILLING) },
             onShowCompanions = if (beside) ({ section -> shell.toggleCompanions(id, section) }) else null,
         )
     }
@@ -274,7 +266,6 @@ private fun MainNav(model: AppModel) {
                             model,
                             onClose = null,
                             onCreated = { id -> shell.select(id) },
-                            onOpenBilling = { shell.settings = Routes.BILLING },
                             focusOnAppear = shell.draftToken > 0,
                         )
                     },
@@ -342,7 +333,6 @@ private fun MainNav(model: AppModel) {
                     nav.popBackStack()
                     open(id)
                 },
-                onOpenBilling = { nav.navigate(Routes.BILLING) },
             )
         }
         composable(Routes.SEARCH) {
@@ -375,8 +365,8 @@ private fun MainNav(model: AppModel) {
 private val TERMINAL_DEMO = listOf("git log --oneline -5", "cargo test -p zeron-veil")
 
 /**
- * Settings and the pages it leads to (Providers, Cloud, Billing, an agent's
- * logins, Archived, voice): on the phone's stack, or in the large-screen
+ * Settings and the pages it leads to (Providers, an agent's logins,
+ * Archived, voice): on the phone's stack, or in the large-screen
  * Settings dialog's own. `onClose` ends the dialog from its first page.
  */
 private fun androidx.navigation.NavGraphBuilder.settingsGraph(
@@ -396,8 +386,6 @@ private fun androidx.navigation.NavGraphBuilder.settingsGraph(
                 onOpenVoiceSettings = { nav.navigate(Routes.VOICE_SETTINGS) },
                 onBack = ::back,
                 onOpenProviders = { nav.navigate(Routes.providers(null)) },
-                onOpenCloud = { nav.navigate(Routes.CLOUD) },
-                onOpenBilling = { nav.navigate(Routes.BILLING) },
             )
         }
     }
@@ -413,23 +401,7 @@ private fun androidx.navigation.NavGraphBuilder.settingsGraph(
             entry.arguments?.getString("target"),
             onBack = ::back,
             onOpenAccounts = { target -> nav.navigate(Routes.accounts(target.encode(), signIn = false)) },
-            onOpenCloud = { nav.navigate(Routes.CLOUD) },
         )
-    }
-    composable(Routes.CLOUD) {
-        CloudSettingsScreen(
-            model,
-            onBack = ::back,
-            onOpenBilling = { nav.navigate(Routes.BILLING) },
-            onOpenAccounts = { target -> nav.navigate(Routes.accounts(target.encode(), signIn = false)) },
-            onOpenRepoPicker = { nav.navigate(Routes.CLOUD_REPOS) },
-        )
-    }
-    composable(Routes.BILLING) {
-        BillingScreen(model, onBack = ::back)
-    }
-    composable(Routes.CLOUD_REPOS) {
-        CloudRepoPickerScreen(model, onBack = ::back, onCreated = { back() })
     }
     composable(
         Routes.ACCOUNTS,

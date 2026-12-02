@@ -71,7 +71,7 @@ enum Command {
     /// Live sync introspection from the running engine: per-room connection
     /// state, last pushed-frame/ack ages, rejoin/probe/resync counters.
     Sync,
-    /// Cloud sleep handshake: ask the running engine to start no new work.
+    /// Sleep handshake: ask the running engine to start no new work.
     /// Exits 0 when quiesced, 75 when busy (a turn in flight, a message
     /// waiting) — the edge then keeps the machine awake.
     #[command(hide = true)]
@@ -119,8 +119,8 @@ enum Command {
     #[command(name = "update-watchdog", hide = true)]
     UpdateWatchdog,
     /// An agent's models, discovered now with the credentials this process's
-    /// environment points it at, as JSON on stdout: what a Cloud sign-in on
-    /// this computer keeps as the new account's (started by the engine).
+    /// environment points it at, as JSON on stdout: what a sign-in on this
+    /// computer keeps as the new account's (started by the engine).
     #[command(name = "discover-models", hide = true)]
     DiscoverModels {
         /// The agent (`antigravity`, `grok`, …).

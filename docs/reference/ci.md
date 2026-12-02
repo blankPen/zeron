@@ -8,7 +8,7 @@ merge queue commits. The `scope` job selects checks from the changed paths.
 - **Engine, CLI and services** runs the Linux core Rust test suite
   (`scripts/ci/test-core.sh`), checks the workspace, and exercises the CLI,
   engine, sync and updater end-to-end tests. Changes to the edge services run
-  the full coordinator and credential vault unit and Workers runtime suites.
+  the full coordinator and Workers runtime suites.
   Changes to the installer run its Linux smoke test.
 - **Desktop app** builds ZGX on Linux and exercises its plugin unit tests,
   CLI and attachment integration tests, and pinned Luau UI flows.

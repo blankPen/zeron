@@ -105,15 +105,6 @@ describe("POST /auth/orgs/{id}/invitations", () => {
     expect(await invitations(orgId)).toEqual([]);
   });
 
-  it("forbids a runner token", async () => {
-    const { userId, orgId } = await admin();
-    expect(await invite(`runner:${userId}@${orgId}:cloud-1`, orgId, { emails: addresses(1) })).toEqual({
-      status: 403,
-      body: { error: "forbidden" }
-    });
-    expect(await invitations(orgId)).toEqual([]);
-  });
-
   it("answers 400 invalid for a bad body", async () => {
     const { userId, orgId } = await admin();
     for (const body of [

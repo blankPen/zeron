@@ -30,9 +30,8 @@ local ReplyPicture = require("@self/reply_picture")
 local FoldButton = require("@self/fold_button")
 local Tooltip = require("@self/tooltip")
 
--- (`cloud`, `git`: a Cloud machine's own setup steps, the machine and its
--- checkout.)
-export type Kind = "exec" | "read" | "edit" | "write" | "search" | "glob" | "web" | "todo" | "agent" | "thought" | "cloud" | "git"
+-- (`git`: a checkout's own steps, a clone and the like.)
+export type Kind = "exec" | "read" | "edit" | "write" | "search" | "glob" | "web" | "todo" | "agent" | "thought" | "git"
 -- One tool: what kind, what it did ("Read", "transcript.rs"), and for an
 -- edit the lines it added and removed; `failed` tints its glyph.
 export type Tool = {
@@ -124,7 +123,6 @@ local GLYPH: { [Kind]: Icon.Name } = {
 	todo = "checklist",
 	agent = "side-chat",
 	thought = "chat-round-line",
-	cloud = "cloud",
 	git = "git-branch",
 }
 
@@ -684,10 +682,10 @@ local function row(
 	-- (Only a subagent's spawn says more than its line: one that may open
 	-- its lane follows it.)
 	local label: string | () -> string = if t.target then `{t.verb} {line_of(t)}` else t.verb
-	-- A Cloud machine's step says how far it is as it goes ("Waking its Cloud
-	-- machine — cloning the repository…"): its words follow it.
+	-- A checkout's step says how far it is as it goes ("Cloning the
+	-- repository…"): its words follow it.
 	local verb: string | () -> string = t.verb
-	if t.kind == "cloud" or t.kind == "git" then
+	if t.kind == "git" then
 		verb = function(): string
 			return now().verb
 		end

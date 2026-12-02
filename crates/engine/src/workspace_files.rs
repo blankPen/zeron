@@ -56,23 +56,10 @@ pub struct WorkspaceFiles {
     inner: Arc<WorkspaceFilesInner>,
 }
 
-/// A Cloud session machine's checkout: the folder its session chat's
-/// project (made on another device) is cloned into
-/// ([`crate::runner::session`]).
-#[derive(Debug, Clone)]
-pub struct CloudCheckout {
-    pub path: PathBuf,
-    /// The chat the machine was started for; its side chats share it.
-    pub chat_id: String,
-}
-
 struct WorkspaceFilesInner {
     repos: Repos,
     workspace: WorkspaceHost,
     device_id: String,
-    /// On a Cloud session machine, its checkout of the session's repository:
-    /// where a chat whose project was made on another device works.
-    cloud_checkout: Option<CloudCheckout>,
     mutation_gates: Mutex<HashMap<String, Weak<tokio::sync::RwLock<()>>>>,
     write_locks: Mutex<HashMap<WorkspaceFileKey, Weak<tokio::sync::Mutex<()>>>>,
     watches: Mutex<HashMap<String, Arc<CheckoutWatch>>>,
@@ -259,23 +246,11 @@ fn plain_folder_identity(device_id: &str, root: &Path) -> String {
 
 impl WorkspaceFiles {
     pub fn new(repos: Repos, workspace: WorkspaceHost, device_id: impl Into<String>) -> Self {
-        Self::with_cloud_checkout(repos, workspace, device_id, None)
-    }
-
-    /// [`Self::new`] on a Cloud session machine: `cloud_checkout` is its
-    /// checkout of the session's repository.
-    pub fn with_cloud_checkout(
-        repos: Repos,
-        workspace: WorkspaceHost,
-        device_id: impl Into<String>,
-        cloud_checkout: Option<CloudCheckout>,
-    ) -> Self {
         Self {
             inner: Arc::new(WorkspaceFilesInner {
                 repos,
                 workspace,
                 device_id: device_id.into(),
-                cloud_checkout,
                 mutation_gates: Mutex::new(HashMap::new()),
                 write_locks: Mutex::new(HashMap::new()),
                 watches: Mutex::new(HashMap::new()),
@@ -285,22 +260,9 @@ impl WorkspaceFiles {
     }
 
     /// Where `space`'s files are on this device: its folder, when this
-    /// device made it. A Cloud session machine answers from its own checkout
-    /// for its session chat's project — only that one: it sees every
-    /// project, and any other is a folder on another device.
+    /// device made it. Any other project is a folder on another device.
     fn space_root(&self, space: &zeron_proto::Space) -> Option<PathBuf> {
-        if space.device_id == self.inner.device_id {
-            return Some(PathBuf::from(&space.path));
-        }
-        let checkout = self.inner.cloud_checkout.as_ref()?;
-        let session_project = self
-            .inner
-            .workspace
-            .chat(&checkout.chat_id)
-            .ok()
-            .flatten()
-            .and_then(|chat| chat.space_id);
-        (session_project.as_deref() == Some(space.id.as_str())).then(|| checkout.path.clone())
+        (space.device_id == self.inner.device_id).then(|| PathBuf::from(&space.path))
     }
 
     pub(crate) async fn resolve_target(
@@ -3653,109 +3615,6 @@ mod tests {
 mod image_tests {
     use super::*;
     use zeron_proto::{ReadWorkspaceImageRequest, WORKSPACE_IMAGE_CHUNK_BYTES, WorkspaceTarget};
-
-    /// A Cloud session machine's chat belongs to it, but its project was
-    /// made on the laptop: files resolve to the machine's own checkout, and
-    /// anywhere else such a chat is still refused.
-    #[tokio::test]
-    async fn a_cloud_session_chat_browses_its_own_checkout() {
-        let dir = tempfile::tempdir().unwrap();
-        let checkout = dir.path().join("app");
-        std::fs::create_dir_all(&checkout).unwrap();
-        let init = std::process::Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(&checkout)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .unwrap();
-        assert!(init.status.success(), "{init:?}");
-        let host = WorkspaceHost::open(
-            Arc::new(zeron_sync::DocsStore::open(&dir.path().join("docs")).unwrap()),
-            crate::workspace_host::WorkspaceHostConfig {
-                device_id: "cloud-session".into(),
-                device_name: "Cloud session".into(),
-                platform: "cloud".into(),
-                org_id: "org".into(),
-                user_id: "user".into(),
-                edge: None,
-                local_only: true,
-            },
-        )
-        .unwrap();
-        host.create_space("space", "laptop", "/Users/me/app", None, true)
-            .unwrap();
-        host.create_space("laptop-space", "laptop", "/Users/me/other", None, true)
-            .unwrap();
-        // Hosted on the session machine, like a chat sent to Cloud.
-        host.create_chat_hosted(
-            "chat",
-            Some("space"),
-            None,
-            Some("cloud-session"),
-            None,
-            Some(checkout.to_string_lossy().into_owned()),
-            None,
-            None,
-        )
-        .unwrap();
-        let repos = Repos::new(&dir.path().join("data"), "cloud-session");
-        let target = WorkspaceTarget {
-            chat_id: Some("chat".into()),
-            space_id: None,
-            checkout_path: None,
-        };
-        let refused = WorkspaceFiles::new(repos.clone(), host.clone(), "cloud-session")
-            .resolve_target(&target)
-            .await
-            .unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("chat space belongs to another device"),
-            "{refused}"
-        );
-        let files = WorkspaceFiles::with_cloud_checkout(
-            repos,
-            host,
-            "cloud-session",
-            Some(CloudCheckout {
-                path: checkout.clone(),
-                chat_id: "chat".into(),
-            }),
-        );
-        let resolved = files.resolve_target(&target).await.unwrap();
-        assert_eq!(resolved.root, std::fs::canonicalize(&checkout).unwrap());
-        // The files panel's git status asks by project and checkout path.
-        let by_space = WorkspaceTarget {
-            chat_id: None,
-            space_id: Some("space".into()),
-            checkout_path: Some(checkout.to_string_lossy().into_owned()),
-        };
-        assert_eq!(
-            files.resolve_target(&by_space).await.unwrap().root,
-            resolved.root
-        );
-        // A path outside the machine's checkout is still refused.
-        let outside = WorkspaceTarget {
-            checkout_path: Some(dir.path().to_string_lossy().into_owned()),
-            ..by_space
-        };
-        assert!(files.resolve_target(&outside).await.is_err());
-        // It sees the person's other projects, but they're folders on
-        // their own devices, never its checkout.
-        let elsewhere = WorkspaceTarget {
-            chat_id: None,
-            space_id: Some("laptop-space".into()),
-            checkout_path: None,
-        };
-        let refused = files.resolve_target(&elsewhere).await.unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("space belongs to another device"),
-            "{refused}"
-        );
-    }
     fn request() -> ReadWorkspaceImageRequest {
         ReadWorkspaceImageRequest {
             target: WorkspaceTarget {

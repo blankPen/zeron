@@ -247,9 +247,7 @@ impl AgentAccountsConfig {
             Some(dir) => dir.join(".claude.json"),
             None => home_dir().join(".claude.json"),
         };
-        // A Cloud device's logins are files the credential broker writes;
-        // it never has (or prompts for) a keychain.
-        let keychain = cfg!(target_os = "macos") && !crate::runner::is_cloud_platform();
+        let keychain = cfg!(target_os = "macos");
         Self {
             data_dir: data_dir.to_path_buf(),
             claude_keychain_service: keychain
@@ -439,11 +437,16 @@ impl Detected {
 
 // ── login flows ─────────────────────────────────────────────────────────────
 
-/// Where a CAPTURED sign-in goes instead of this device: the Cloud credential
-/// vault's upload ([`AgentAccounts::start_capture_login`]). Called with the
-/// provider's credential blob — Codex's `auth.json`, Claude's `claudeAiOauth`
-/// — and answers the user-facing reason on failure. `Fn`, not `FnOnce`: a
-/// mistyped paste-code may retry the same flow.
+/// Where a CAPTURED sign-in goes instead of this device
+/// ([`AgentAccounts::start_capture_login`]). Called with the provider's
+/// credential blob — Codex's `auth.json`, Claude's `claudeAiOauth` — and
+/// answers the user-facing reason on failure. `Fn`, not `FnOnce`: a mistyped
+/// paste-code may retry the same flow.
+///
+/// The only capturer there was was the Cloud credential vault's upload, and
+/// the vault is gone: nothing calls the capture flows any more. They stay
+/// here (the sign-in flows themselves are ordinary agent sign-ins) until the
+/// accounts work lands again.
 pub type CaptureSink = Arc<
     dyn Fn(serde_json::Value) -> futures::future::BoxFuture<'static, Result<(), String>>
         + Send
@@ -2339,12 +2342,14 @@ impl AgentAccounts {
         .await
     }
 
-    /// Sign in to `harness` for a credential that LEAVES this device — the
-    /// Cloud credential vault (docs/design/cloud-device.md, "Sign-in stays on
-    /// the device"). The provider's own flow runs exactly as for "Add
-    /// account", but the result goes to `capture` and nowhere else: no slot,
-    /// no live credential store or Keychain, no adoption. This device's own
-    /// login is untouched and the capturer is the grant's only refresher.
+    /// Sign in to `harness` for a credential that LEAVES this device. The
+    /// provider's own flow runs exactly as for "Add account", but the result
+    /// goes to `capture` and nowhere else: no slot, no live credential store
+    /// or Keychain, no adoption. This device's own login is untouched and the
+    /// capturer is the grant's only refresher.
+    ///
+    /// The capturer was the Cloud credential vault's upload; the vault is
+    /// gone, so nothing calls this any more.
     ///
     /// Same lifecycle as [`Self::start_login`]: the reply is an
     /// [`AgentLoginStart`]; a `browser` flow is polled with
@@ -4743,11 +4748,6 @@ mod keychain {
 
     /// [`exec`] with the exit code (`None`: never ran or timed out).
     async fn exec_code(args: &[&str]) -> (Option<i32>, String, String) {
-        // A Cloud device never uses a keychain (see `detect`); this also
-        // covers lookups that don't go through the config.
-        if crate::runner::is_cloud_platform() {
-            return (None, String::new(), "a Cloud device has no keychain".into());
-        }
         // Absolute path: a PATH-planted `security` must never see secrets.
         let run = tokio::process::Command::new(security_bin())
             .args(args)
@@ -5627,22 +5627,6 @@ fn short_duration(ms: i64) -> String {
     } else {
         format!("{}h", (secs + 3599) / 3600)
     }
-}
-
-/// A usage reply from `harness`'s plan endpoint (Claude's `/api/oauth/usage`,
-/// Codex's `/wham/usage`) as windows and the live plan label — for logins
-/// whose usage is read elsewhere (Cloud's, by the vault).
-pub(crate) fn usage_windows_from_reply(
-    harness: HarnessId,
-    body: &serde_json::Value,
-) -> Option<(Vec<AgentUsageWindow>, Option<String>)> {
-    let snapshot = match harness {
-        HarnessId::ClaudeCode => claude_usage_windows(body),
-        HarnessId::Codex => codex_usage_snapshot(body),
-        HarnessId::Antigravity => antigravity_usage_snapshot(body),
-        _ => None,
-    }?;
-    Some((snapshot.windows, snapshot.plan_label))
 }
 
 /// Antigravity's limits per group of models, and its paid plan

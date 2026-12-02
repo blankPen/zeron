@@ -32,7 +32,7 @@
  * Stored in the user directory (user-directory.ts, `plugin_keys`).
  */
 import type { Verified } from "./auth";
-import { b64urlEncode, parseEd25519PublicKey, verifyEd25519 } from "./cloud/crypto";
+import { b64urlEncode, parseEd25519PublicKey, verifyEd25519 } from "./crypto";
 import type { Env } from "./env";
 import { jsonError, readJsonBody } from "./http";
 import { stepUpHash, stepUpRequired } from "./step-up";

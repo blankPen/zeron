@@ -98,26 +98,8 @@ return {
 			page("ex_way_in", "Intro: the way in", function()
 				return require("@demos/example_way_in")
 			end),
-			page("ex_signin", "Sign in", function()
-				return require("@demos/example_signin")
-			end),
 			page("ex_username", "Claim your username", function()
 				return require("@demos/example_username")
-			end),
-			page("ex_card", "Your card", function()
-				return require("@demos/example_card")
-			end),
-			page("ex_org_name", "Name your organization", function()
-				return require("@demos/example_org_name")
-			end),
-			page("ex_invite", "Invite your teammates", function()
-				return require("@demos/example_invite")
-			end),
-			page("ex_orgs", "Choose an organization", function()
-				return require("@demos/example_orgs")
-			end),
-			page("ex_done", "All set", function()
-				return require("@demos/example_done")
 			end),
 			-- This device's setup (onboarding.rs: Appearance, Sync, GitHub
 			-- when signed in, Providers, then the ending).
@@ -127,9 +109,6 @@ return {
 			page("ex_sync", "Sync your work", function()
 				return require("@demos/example_sync")
 			end),
-			page("ex_github", "Connect GitHub", function()
-				return require("@demos/example_github")
-			end),
 			page("ex_setup_agents", "Your agents", function()
 				return require("@demos/example_setup_agents")
 			end),
@@ -138,12 +117,6 @@ return {
 			end),
 			page("ex_plugins", "Plugins", function()
 				return require("@demos/example_plugins")
-			end),
-			page("ex_members", "Members", function()
-				return require("@demos/example_members")
-			end),
-			page("ex_profile", "Profile", function()
-				return require("@demos/example_profile")
 			end),
 			page("ex_providers", "Providers", function()
 				return require("@demos/example_providers")

@@ -27,8 +27,7 @@ local M = {}
 export type State = "restoring" | "signed_out" | "waiting" | "signed_in"
 export type Failure = "cancelled" | "denied" | "timed_out" | "offline" | "expired" | "failed"
 export type User = { id: string, email: string, first_name: string? }
--- `organization_id`: the organization the session works in (Settings').
-export type Account = { state: State, user: User?, failure: Failure?, env: string, organization_id: string? }
+export type Account = { state: State, user: User?, failure: Failure?, env: string }
 
 -- The host's, kept current as the account changes. (A window it gives no
 -- account, the intro's, reads signed out.)

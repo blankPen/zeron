@@ -4,7 +4,6 @@
  * account holds one, so a device id in the query is just a claim. The edge
  * stamps a calling device only when it can prove it:
  *
- * - A runner bearer (a Cloud device): its JWT's verified device id.
  * - A user bearer: the dial carries
  *     callerDevice=<id>&callerKey=<b64url plugin key>&callerTs=<epoch ms>
  *     &callerProof=<b64url ed25519 signature over
@@ -19,7 +18,7 @@
  * every frame it relays carries `fromDevice` (device-room.ts).
  */
 import type { Verified } from "./auth";
-import { parseEd25519PublicKey, verifyEd25519 } from "./cloud/crypto";
+import { parseEd25519PublicKey, verifyEd25519 } from "./crypto";
 import type { Env } from "./env";
 import { forward } from "./forward";
 import { userDirectoryStub } from "./user-directory";
@@ -43,7 +42,6 @@ export const callerDevice = async (
   target: string,
   connId: string
 ): Promise<string | undefined> => {
-  if (auth.kind === "runner") return auth.deviceId && ID_RE.test(auth.deviceId) ? auth.deviceId : undefined;
   const device = url.searchParams.get("callerDevice");
   const key = url.searchParams.get("callerKey");
   const tsRaw = url.searchParams.get("callerTs");
@@ -65,15 +63,13 @@ export const callerDevice = async (
 
 /** A `/device/{deviceId}/ws` dial forwarded into the device's room (`d2/`,
  * the same staging→prod identity break as `s2/`), with the calling device
- * stamped when the dial proves it, and a runner's revocation epoch when its
- * reach is what admitted it (runner-revocation.ts). */
+ * stamped when the dial proves it. */
 export const dialDeviceRoom = async (
   env: Env,
   auth: Verified,
   request: Request,
   url: URL,
-  deviceId: string,
-  runnerEpoch?: number
+  deviceId: string
 ): Promise<Response> => {
   const role = url.searchParams.get("role") === "host" ? "host" : "client";
   const connId = url.searchParams.get("connId") ?? crypto.randomUUID();
@@ -86,7 +82,6 @@ export const dialDeviceRoom = async (
     "/ws",
     `?role=${role}&connId=${encodeURIComponent(connId)}`,
     undefined,
-    caller,
-    runnerEpoch
+    caller
   );
 };

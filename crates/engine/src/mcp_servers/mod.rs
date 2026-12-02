@@ -3,7 +3,6 @@
 //! Coordinates:
 //! - Built-in official remote MCP server presets ([`presets`])
 //! - Local-only atomic `0600` store ([`local_store`])
-//! - Vault Connections client + Ed25519 device enrollment/grant signing ([`vault_client`])
 //! - Standards-compliant OAuth 2.1 + PKCE `S256` + RFC 7591 DCR client ([`oauth`])
 //! - Loopback MCP Gateway implementing [`zeron_mcp::http::ExternalMcpProxy`] ([`gateway`])
 //! - All 10 managed MCP server RPC methods (`WatchMcpServers`, `ListMcpServers`,
@@ -17,12 +16,11 @@ pub mod local_store;
 pub mod oauth;
 pub mod presets;
 mod requests;
-pub mod vault_client;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::stream::BoxStream;
 use serde_json::Value;
@@ -32,21 +30,15 @@ use zeron_proto::{
     CancelMcpAuthRequest, DeleteMcpServerRequest, DisconnectMcpAuthRequest, McpAuthKind, McpHttp,
     McpPreset, McpServer, McpServerStatus, McpServerView, McpServersSnapshot, McpStorage,
     McpTransport, PollMcpAuthRequest, SetMcpServerEnabledRequest, StartMcpAuthRequest,
-    UpsertMcpServerRequest, WorkspaceScope,
+    UpsertMcpServerRequest,
 };
-use zeron_rpc::{RpcError, RpcReply, TokenSource, methods, parse_params};
+use zeron_rpc::{RpcError, RpcReply, methods, parse_params};
 
-use crate::auth::Auth;
-use crate::doc_host::EdgeConfig;
 use crate::profile::EngineProfile;
 
 use self::gateway::McpGateway;
 use self::local_store::{LocalMcpServer, LocalOAuthState, LocalStore};
 use self::oauth::{OAuthCompletedTokens, OAuthFlowManager, StartFlowOptions};
-use self::vault_client::{
-    LaptopDeviceKey, VaultClient, VaultConnectionMaterial, VaultConnectionView,
-    VaultDeviceSigner, VaultPutConnectionRequest, VaultUpdateConnectionRequest, strip_mcp_prefix,
-};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const RESERVED_SERVER_ID: &str = "zeron";
@@ -56,6 +48,11 @@ const MAX_ACCOUNT_LABEL_LEN: usize = 40;
 /// The longest name agents see a server by: their tool names are
 /// `mcp__{name}__{tool}` and some cap those at 64.
 const MAX_AGENT_NAME_LEN: usize = 32;
+
+/// A server id without the `mcp:` prefix server ids historically carried.
+fn strip_mcp_prefix(id: &str) -> &str {
+    id.strip_prefix("mcp:").unwrap_or(id)
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -99,48 +96,13 @@ impl std::fmt::Debug for ResolvedUpstream {
     }
 }
 
-/// In-memory OAuth client override remembered between `UpsertMcpServer` and
-/// `StartMcpAuth` for Vault-backed servers (before tokens exist).
-#[derive(Clone, Default)]
-struct OAuthClientOverride {
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    scopes: Vec<String>,
-}
-
-struct VaultState {
-    client: Option<Arc<VaultClient>>,
-    disabled: bool,
-    connections: Vec<VaultConnectionView>,
-}
-
-/// How old the vault's connection list may be when a run starts before it's
-/// listed again (see [`McpServers::refresh_for_run`]).
-const RUN_REFRESH_AGE: Duration = Duration::from_secs(30);
-/// The longest a run waits for that listing.
-const RUN_REFRESH_WAIT: Duration = Duration::from_secs(3);
-
-/// Coordinator for managed external MCP servers across Local and Vault storage.
+/// Coordinator for managed external MCP servers (kept on this device).
 pub struct McpServers {
-    scope: WorkspaceScope,
-    org_id: String,
-    user_id: String,
-    device_id: String,
-    data_dir: PathBuf,
-    edge_url: Option<String>,
     local_store: LocalStore,
     presets: Vec<McpPreset>,
     oauth_flows: OAuthFlowManager,
-    vault: Mutex<VaultState>,
-    oauth_overrides: Mutex<HashMap<String, OAuthClientOverride>>,
     http: reqwest::Client,
     snapshot_tx: watch::Sender<McpServersSnapshot>,
-    /// When the vault's connections were last listed: a run on this device
-    /// lists them again once this is older than [`RUN_REFRESH_AGE`], so a
-    /// server added, removed or switched on another device reaches it.
-    vault_listed_at: Mutex<Option<Instant>>,
-    /// One listing at a time for runs starting together.
-    run_refresh: tokio::sync::Mutex<()>,
     /// Changes agents asked for, waiting for the person here (`requests`).
     requests: Mutex<Vec<zeron_proto::McpRequestView>>,
     /// Those being answered now (`requests`).
@@ -152,171 +114,29 @@ pub struct McpServers {
 impl McpServers {
     /// Construct the MCP servers manager for `profile` + `data_dir`.
     ///
-    /// - In [`WorkspaceScope::Local`], stores all servers in
-    ///   `{profile.store_root}/mcp-servers.json` and never talks to Vault.
-    /// - In [`WorkspaceScope::Synced`] / [`WorkspaceScope::Development`],
-    ///   stores stdio and `local_only` servers in
-    ///   `{data_dir}/mcp-local-servers.json` and configures a lazy laptop
-    ///   [`VaultClient`] when `edge` is provided (Cloud runners switch to their
-    ///   [`crate::runner::RunnerIdentity`] when [`Self::attach_auth`] runs).
-    pub fn new(
-        profile: &EngineProfile,
-        data_dir: &Path,
-        device_id: impl Into<String>,
-        edge: Option<&EdgeConfig>,
-    ) -> Arc<Self> {
-        let device_id = device_id.into();
+    /// - In the local workspace scope, stores all servers in
+    ///   `{profile.store_root}/mcp-servers.json`.
+    /// - In the synced (and development) workspace scopes, stores stdio and
+    ///   `local_only` servers in `{data_dir}/mcp-local-servers.json`.
+    pub fn new(profile: &EngineProfile, data_dir: &Path) -> Arc<Self> {
         let http = build_http_client();
         let local_store = LocalStore::open(local_store::store_path_for(profile, data_dir));
         let presets = presets::default_presets();
 
-        let vault_client = if profile.scope() != WorkspaceScope::Local
-            && !crate::runner::is_cloud_platform()
-            && let Some(edge) = edge
-        {
-            let signer = VaultDeviceSigner::Laptop(Arc::new(LaptopDeviceKey::new(
-                data_dir,
-                device_id.clone(),
-            )));
-            Some(Arc::new(VaultClient::new(
-                edge.url.clone(),
-                profile.org_id(),
-                profile.user_id(),
-                edge.token.clone(),
-                signer,
-                http.clone(),
-            )))
-        } else {
-            None
-        };
-
         let (snapshot_tx, _) = watch::channel(McpServersSnapshot::default());
         let manager = Arc::new(Self {
-            scope: profile.scope(),
-            org_id: profile.org_id().to_owned(),
-            user_id: profile.user_id().to_owned(),
-            device_id,
-            data_dir: data_dir.to_path_buf(),
-            edge_url: edge.map(|e| e.url.clone()),
             local_store,
             presets,
             oauth_flows: OAuthFlowManager::new(),
-            vault: Mutex::new(VaultState {
-                client: vault_client,
-                disabled: false,
-                connections: Vec::new(),
-            }),
-            oauth_overrides: Mutex::new(HashMap::new()),
             http,
             snapshot_tx,
-            vault_listed_at: Mutex::new(None),
-            run_refresh: tokio::sync::Mutex::new(()),
             requests: Mutex::new(Vec::new()),
             answering: Mutex::default(),
             windows: Arc::default(),
         });
 
         manager.publish_snapshot();
-        manager.spawn_background_refresh();
         manager
-    }
-
-    /// Construct a manager with an explicit [`VaultClient`] (for tests or
-    /// custom wiring).
-    pub fn with_vault_client(
-        profile: &EngineProfile,
-        data_dir: &Path,
-        device_id: impl Into<String>,
-        vault_client: Option<Arc<VaultClient>>,
-    ) -> Arc<Self> {
-        let http = build_http_client();
-        let local_store = LocalStore::open(local_store::store_path_for(profile, data_dir));
-        let presets = presets::default_presets();
-        let (snapshot_tx, _) = watch::channel(McpServersSnapshot::default());
-        let manager = Arc::new(Self {
-            scope: profile.scope(),
-            org_id: profile.org_id().to_owned(),
-            user_id: profile.user_id().to_owned(),
-            device_id: device_id.into(),
-            data_dir: data_dir.to_path_buf(),
-            edge_url: None,
-            local_store,
-            presets,
-            oauth_flows: OAuthFlowManager::new(),
-            vault: Mutex::new(VaultState {
-                client: vault_client,
-                disabled: false,
-                connections: Vec::new(),
-            }),
-            oauth_overrides: Mutex::new(HashMap::new()),
-            http,
-            snapshot_tx,
-            vault_listed_at: Mutex::new(None),
-            run_refresh: tokio::sync::Mutex::new(()),
-            requests: Mutex::new(Vec::new()),
-            answering: Mutex::default(),
-            windows: Arc::default(),
-        });
-        manager.publish_snapshot();
-        manager
-    }
-
-    /// Wire [`Auth`] once attached to [`crate::EngineCore`]: Cloud runners use
-    /// their enrolled [`crate::runner::RunnerIdentity`] for Vault grant signing;
-    /// signed-in desktop/headless runtimes ensure a laptop [`VaultClient`] is
-    /// configured and trigger a best-effort Vault refresh.
-    pub fn attach_auth(self: &Arc<Self>, auth: Auth) {
-        if self.scope == WorkspaceScope::Local {
-            return;
-        }
-        let edge_url = self
-            .edge_url
-            .clone()
-            .unwrap_or_else(|| auth.edge_url().to_owned());
-        if edge_url.trim().is_empty() {
-            return;
-        }
-
-        let token_source: Arc<dyn TokenSource> = Arc::new(auth.clone());
-        let mut should_refresh = false;
-        {
-            let mut state = lock(&self.vault);
-            if let Some(identity) = auth.runner_identity() {
-                let client = VaultClient::new(
-                    edge_url,
-                    identity.org_id().to_owned(),
-                    identity.user_id().to_owned(),
-                    token_source,
-                    VaultDeviceSigner::Runner(identity),
-                    self.http.clone(),
-                );
-                state.client = Some(Arc::new(client));
-                state.disabled = false;
-                should_refresh = true;
-            } else if state.client.is_none() && !crate::runner::is_cloud_platform() {
-                let signer = VaultDeviceSigner::Laptop(Arc::new(LaptopDeviceKey::new(
-                    &self.data_dir,
-                    self.device_id.clone(),
-                )));
-                let client = VaultClient::new(
-                    edge_url,
-                    self.org_id.clone(),
-                    self.user_id.clone(),
-                    token_source,
-                    signer,
-                    self.http.clone(),
-                );
-                state.client = Some(Arc::new(client));
-                state.disabled = false;
-                should_refresh = true;
-            } else if state.client.is_some() {
-                should_refresh = true;
-            }
-        }
-        self.publish_snapshot();
-        if should_refresh {
-            self.spawn_background_refresh();
-        }
     }
 
     /// Build the [`zeron_mcp::http::ExternalMcpProxy`] gateway backed by this
@@ -340,102 +160,17 @@ impl McpServers {
         self.oauth_flows.shutdown();
     }
 
-    fn vault_client(&self) -> Option<Arc<VaultClient>> {
-        let state = lock(&self.vault);
-        if state.disabled {
-            None
-        } else {
-            state.client.clone()
-        }
-    }
+    /// Before a run: nothing to re-list (the servers live on this device).
+    pub async fn refresh_for_run(&self) {}
 
-    fn vault_client_raw(&self) -> Option<Arc<VaultClient>> {
-        lock(&self.vault).client.clone()
-    }
-
-    fn spawn_background_refresh(self: &Arc<Self>) {
-        if self.vault_client_raw().is_none() {
-            return;
-        }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let me = self.clone();
-        handle.spawn(async move {
-            let _ = me.refresh().await;
-        });
-    }
-
-    /// Before a run: the vault's connections listed again if the last
-    /// listing is older than [`RUN_REFRESH_AGE`] (another device may have
-    /// added, removed or switched a server since), waiting at most
-    /// [`RUN_REFRESH_WAIT`]; past that, or offline, the run takes what's
-    /// known. Runs starting together share one listing.
-    pub async fn refresh_for_run(&self) {
-        if self.vault_client_raw().is_none() {
-            return;
-        }
-        let fresh = |listed: Option<Instant>| listed.is_some_and(|at| at.elapsed() < RUN_REFRESH_AGE);
-        if fresh(*lock(&self.vault_listed_at)) {
-            return;
-        }
-        let _one = self.run_refresh.lock().await;
-        if fresh(*lock(&self.vault_listed_at)) {
-            return;
-        }
-        if tokio::time::timeout(RUN_REFRESH_WAIT, self.refresh()).await.is_err() {
-            tracing::warn!("mcp: the vault's servers didn't list in time; the run takes those known");
-        }
-    }
-
-    /// Refresh Vault-backed MCP connections (best-effort when offline) and
-    /// republish the merged snapshot.
+    /// Republish the snapshot.
     pub async fn refresh(&self) -> McpServersSnapshot {
-        if let Some(client) = self.vault_client_raw() {
-            match client.list_connections().await {
-                Ok(view) => {
-                    let mut state = lock(&self.vault);
-                    state.disabled = view.disabled;
-                    state.connections = view.connections;
-                    *lock(&self.vault_listed_at) = Some(Instant::now());
-                }
-                Err(err) => {
-                    tracing::debug!(
-                        error = %err,
-                        "mcp_servers: vault refresh failed; keeping cached/local view"
-                    );
-                }
-            }
-        }
         self.publish_snapshot()
     }
 
     fn build_snapshot(&self) -> McpServersSnapshot {
-        let (vault_available, vault_views) = {
-            let state = lock(&self.vault);
-            let available = state.client.is_some() && !state.disabled;
-            let views: Vec<McpServerView> = if available {
-                state
-                    .connections
-                    .iter()
-                    .map(VaultConnectionView::to_mcp_server_view)
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            (available, views)
-        };
-
         let mut seen = HashSet::new();
         let mut servers = Vec::new();
-        for mut view in vault_views {
-            if self.oauth_flows.is_authorizing(&view.id) {
-                view.status = McpServerStatus::Authorizing;
-            }
-            if seen.insert(view.id.clone()) {
-                servers.push(view);
-            }
-        }
         for mut view in self.local_store.list_views() {
             if self.oauth_flows.is_authorizing(&view.id) {
                 view.status = McpServerStatus::Authorizing;
@@ -459,12 +194,7 @@ impl McpServers {
         assign_agent_names(&mut servers);
 
         McpServersSnapshot {
-            storage: if vault_available {
-                McpStorage::Vault
-            } else {
-                McpStorage::Local
-            },
-            vault_available,
+            storage: McpStorage::Local,
             presets: self.presets.clone(),
             servers,
             client_redirect_uri: oauth::preregistered_redirect_uri(),
@@ -476,55 +206,6 @@ impl McpServers {
         let snapshot = self.build_snapshot();
         self.snapshot_tx.send_replace(snapshot.clone());
         snapshot
-    }
-
-    fn upsert_vault_cache(&self, view: VaultConnectionView) {
-        let mut state = lock(&self.vault);
-        state.disabled = false;
-        let short_id = strip_mcp_prefix(&view.id).to_owned();
-        if let Some(existing) = state
-            .connections
-            .iter_mut()
-            .find(|c| strip_mcp_prefix(&c.id) == short_id)
-        {
-            *existing = view;
-        } else {
-            state.connections.push(view);
-        }
-    }
-
-    fn remove_vault_cache(&self, id: &str) {
-        let mut state = lock(&self.vault);
-        state
-            .connections
-            .retain(|c| strip_mcp_prefix(&c.id) != id);
-    }
-
-    fn get_vault_cached(&self, id: &str) -> Option<VaultConnectionView> {
-        lock(&self.vault)
-            .connections
-            .iter()
-            .find(|c| strip_mcp_prefix(&c.id) == id)
-            .cloned()
-    }
-
-    fn mark_vault_reauth_required(&self, id: &str, message: String) {
-        let mut updated = false;
-        {
-            let mut state = lock(&self.vault);
-            if let Some(conn) = state
-                .connections
-                .iter_mut()
-                .find(|c| strip_mcp_prefix(&c.id) == id)
-            {
-                conn.status = "reauth_required".into();
-                conn.last_error = Some(message);
-                updated = true;
-            }
-        }
-        if updated {
-            self.publish_snapshot();
-        }
     }
 
     /// Resolve upstream URL and auth headers for [`McpGateway`].
@@ -549,33 +230,7 @@ impl McpServers {
             });
         }
 
-        let Some(vault) = self.vault_client() else {
-            return Err(format!("MCP server '{server_id}' not found"));
-        };
-
-        let cached = self.get_vault_cached(server_id);
-        if let Some(ref conn) = cached
-            && !conn.enabled
-        {
-            return Err(format!("MCP server '{server_id}' is disabled"));
-        }
-        let is_oauth = cached
-            .as_ref()
-            .is_some_and(|c| c.auth_kind == "oauth");
-
-        match vault.grant_connection(server_id, force_refresh).await {
-            Ok(grant) => Ok(ResolvedUpstream {
-                url: grant.url,
-                headers: grant.headers,
-                is_oauth,
-            }),
-            Err(err) => {
-                if err.is_needs_reconnect() {
-                    self.mark_vault_reauth_required(server_id, err.message.clone());
-                }
-                Err(err.message)
-            }
-        }
+        Err(format!("MCP server '{server_id}' not found"))
     }
 
     /// Construct [`McpServer`] entries to stamp into `RunRequest.extra_mcp`
@@ -615,33 +270,7 @@ impl McpServers {
                 .unwrap_or_else(|| id.to_owned())
         };
 
-        // 1. Vault-backed remote servers (always HTTP/SSE).
-        let vault_views: Vec<McpServerView> = {
-            let state = lock(&self.vault);
-            if state.client.is_some() && !state.disabled {
-                state
-                    .connections
-                    .iter()
-                    .map(VaultConnectionView::to_mcp_server_view)
-                    .collect()
-            } else {
-                Vec::new()
-            }
-        };
-
-        for view in vault_views {
-            if !view.enabled || !is_remote_ready(&view) {
-                continue;
-            }
-            if !seen.insert(view.id.clone()) {
-                continue;
-            }
-            if let (Some(ep), Some(token)) = (endpoint, grant_token) {
-                out.push(build_gateway_mcp_server(&agent_name(&view.id), &view.id, ep, token, &proxy_cmd));
-            }
-        }
-
-        // 2. Local servers (both Stdio and local-only Http/Sse).
+        // Local servers (both Stdio and local-only Http/Sse).
         for server in self.local_store.list_raw() {
             if !server.enabled {
                 continue;
@@ -803,7 +432,7 @@ impl McpServers {
         ))
     }
 
-    /// Create or update an MCP server in Vault or Local storage.
+    /// Create or update an MCP server in local storage.
     pub async fn upsert_server(
         &self,
         req: UpsertMcpServerRequest,
@@ -881,147 +510,15 @@ impl McpServers {
 
                 // Moved to another origin: a sign-in under way was to the old
                 // one, as was the app (client) the person gave for it.
-                let was = self
-                    .get_vault_cached(&id)
-                    .map(|c| c.url)
-                    .or_else(|| self.local_store.get(&id).and_then(|s| s.url));
+                let was = self.local_store.get(&id).and_then(|s| s.url);
                 if was.is_some_and(|was| gateway::url_origin(&was) != gateway::url_origin(&raw_url)) {
                     self.oauth_flows.cancel_for_server(&id);
-                    lock(&self.oauth_overrides).remove(&id);
-                }
-
-                // Decide storage: Vault when available, not marked local_only,
-                // and URL is HTTPS (Vault rejects non-HTTPS URLs).
-                let vault = if !req.local_only && scheme == "https" {
-                    self.vault_client()
-                } else {
-                    None
-                };
-
-                if let Some(vault) = vault {
-                    self.upsert_vault_server(&vault, &id, name, &raw_url, req)
-                        .await?;
-                    // If the server previously lived in local_store, remove the local copy.
-                    let _ = self.local_store.delete(&id);
-                    return Ok(self.publish_snapshot());
                 }
 
                 self.upsert_local_remote_server(&id, name, &raw_url, req)?;
-                // If it previously lived in Vault and caller switched it to local_only,
-                // remove from Vault best-effort.
-                if let Some(vault) = self.vault_client()
-                    && self.get_vault_cached(&id).is_some()
-                {
-                    let _ = vault.delete_connection(&id).await;
-                    self.remove_vault_cache(&id);
-                }
                 Ok(self.publish_snapshot())
             }
         }
-    }
-
-    async fn upsert_vault_server(
-        &self,
-        vault: &VaultClient,
-        id: &str,
-        name: String,
-        url: &str,
-        req: UpsertMcpServerRequest,
-    ) -> Result<(), String> {
-        let label = requested_account_label(&req)?;
-        let transport_str = match req.transport {
-            McpTransport::Sse => "sse",
-            _ => "http",
-        };
-        let target_vault_auth_kind = match req.auth_kind {
-            McpAuthKind::None => "none",
-            McpAuthKind::OAuth => "oauth",
-            McpAuthKind::Bearer | McpAuthKind::Headers => "headers",
-        };
-
-        // Remember custom OAuth client overrides for a subsequent StartMcpAuth.
-        if req.auth_kind == McpAuthKind::OAuth {
-            let has_override = req.oauth_client_id.as_deref().is_some_and(|s| !s.trim().is_empty())
-                || req.oauth_client_secret.as_deref().is_some_and(|s| !s.is_empty())
-                || !req.oauth_scopes.is_empty();
-            if has_override {
-                lock(&self.oauth_overrides).insert(
-                    id.to_owned(),
-                    OAuthClientOverride {
-                        client_id: req.oauth_client_id.clone().filter(|s| !s.trim().is_empty()),
-                        client_secret: req.oauth_client_secret.clone().filter(|s| !s.is_empty()),
-                        scopes: req.oauth_scopes.clone(),
-                    },
-                );
-            }
-        } else {
-            lock(&self.oauth_overrides).remove(id);
-        }
-
-        let new_material = build_vault_static_material(&req)?;
-
-        // Vault PUT clears stored envelope when `material` is omitted. If we
-        // are updating an existing Vault server with the same authKind and no
-        // new credentials were provided, use PATCH to preserve existing tokens!
-        if let Some(existing) = self.get_vault_cached(id)
-            && existing.auth_kind == target_vault_auth_kind
-            && new_material.is_none()
-        {
-            let patch = VaultUpdateConnectionRequest {
-                name: Some(name),
-                url: Some(url.to_owned()),
-                transport: Some(transport_str.to_owned()),
-                enabled: req.enabled,
-                authorized_devices: None,
-                account_label: label,
-            };
-            let updated = vault
-                .update_connection(id, &patch)
-                .await
-                .map_err(|e| e.message)?;
-            self.upsert_vault_cache(updated);
-            return Ok(());
-        }
-
-        let existing = self.get_vault_cached(id);
-        let enabled = req
-            .enabled
-            .or_else(|| existing.as_ref().map(|e| e.enabled))
-            .unwrap_or(true);
-        let authorized_devices = existing
-            .as_ref()
-            .map(|e| e.authorized_devices.clone())
-            .filter(|d| !d.is_empty());
-        let scopes = if !req.oauth_scopes.is_empty() {
-            Some(req.oauth_scopes.clone())
-        } else {
-            existing.as_ref().map(|e| e.scopes.clone()).filter(|s| !s.is_empty())
-        };
-
-        let put_req = VaultPutConnectionRequest {
-            name,
-            preset: req
-                .preset
-                .filter(|p| !p.trim().is_empty())
-                .or_else(|| existing.as_ref().and_then(|e| e.preset.clone())),
-            url: url.to_owned(),
-            transport: Some(transport_str.to_owned()),
-            enabled: Some(enabled),
-            auth_kind: target_vault_auth_kind.to_owned(),
-            material: new_material,
-            authorized_devices,
-            scopes,
-            account_label: match label {
-                Some(set) => set,
-                None => existing.and_then(|e| e.account_label),
-            },
-        };
-        let created = vault
-            .put_connection(id, &put_req)
-            .await
-            .map_err(|e| e.message)?;
-        self.upsert_vault_cache(created);
-        Ok(())
     }
 
     fn upsert_local_remote_server(
@@ -1201,18 +698,6 @@ impl McpServers {
             self.local_store.set_enabled(id, enabled)?;
             return Ok(self.publish_snapshot());
         }
-        if let Some(vault) = self.vault_client() {
-            let patch = VaultUpdateConnectionRequest {
-                enabled: Some(enabled),
-                ..Default::default()
-            };
-            let updated = vault
-                .update_connection(id, &patch)
-                .await
-                .map_err(|e| e.message)?;
-            self.upsert_vault_cache(updated);
-            return Ok(self.publish_snapshot());
-        }
         Err(format!("MCP server '{id}' not found"))
     }
 
@@ -1220,24 +705,8 @@ impl McpServers {
     pub async fn delete_server(&self, id: &str) -> Result<McpServersSnapshot, String> {
         let id = strip_mcp_prefix(id.trim());
         self.oauth_flows.cancel_for_server(id);
-        lock(&self.oauth_overrides).remove(id);
 
-        let mut removed = self.local_store.delete(id)?;
-        if let Some(vault) = self.vault_client()
-            && (!removed || self.get_vault_cached(id).is_some())
-        {
-            match vault.delete_connection(id).await {
-                Ok(deleted) => {
-                    removed |= deleted;
-                    self.remove_vault_cache(id);
-                }
-                Err(err) => {
-                    if !removed {
-                        return Err(err.message);
-                    }
-                }
-            }
-        }
+        let removed = self.local_store.delete(id)?;
         if !removed {
             return Err(format!("MCP server '{id}' not found"));
         }
@@ -1253,11 +722,6 @@ impl McpServers {
             self.local_store.disconnect_auth(id)?;
             return Ok(self.publish_snapshot());
         }
-        if let Some(vault) = self.vault_client() {
-            let updated = vault.disconnect_auth(id).await.map_err(|e| e.message)?;
-            self.upsert_vault_cache(updated);
-            return Ok(self.publish_snapshot());
-        }
         Err(format!("MCP server '{id}' not found"))
     }
 
@@ -1267,7 +731,7 @@ impl McpServers {
         req: StartMcpAuthRequest,
     ) -> Result<zeron_proto::StartMcpAuthResponse, String> {
         let id = strip_mcp_prefix(req.id.trim()).to_owned();
-        let (is_vault, server_name, server_url, stored_client_id, stored_client_secret, stored_scopes) =
+        let (server_name, server_url, stored_client_id, stored_client_secret, stored_scopes) =
             if let Some(local) = self.local_store.get(&id) {
                 if local.transport == McpTransport::Stdio {
                     return Err(format!("MCP server '{id}' uses stdio and does not support OAuth"));
@@ -1277,27 +741,11 @@ impl McpServers {
                     .filter(|u| !u.trim().is_empty())
                     .ok_or_else(|| format!("MCP server '{id}' has no URL"))?;
                 (
-                    false,
                     local.name,
                     url,
                     local.oauth_client_id,
                     local.oauth_client_secret,
                     local.oauth_scopes,
-                )
-            } else if let Some(vault_conn) = self.get_vault_cached(&id) {
-                let overrides = lock(&self.oauth_overrides).get(&id).cloned().unwrap_or_default();
-                let scopes = if !overrides.scopes.is_empty() {
-                    overrides.scopes
-                } else {
-                    vault_conn.scopes
-                };
-                (
-                    true,
-                    vault_conn.name,
-                    vault_conn.url,
-                    overrides.client_id,
-                    overrides.client_secret,
-                    scopes,
                 )
             } else {
                 return Err(format!("MCP server '{id}' not found"));
@@ -1322,7 +770,7 @@ impl McpServers {
         let on_complete: oauth::OnOAuthComplete = Arc::new(move |tokens: OAuthCompletedTokens| {
             let me = me_complete.clone();
             let server_id = complete_id.clone();
-            Box::pin(async move { me.persist_oauth_completion(&server_id, is_vault, tokens).await })
+            Box::pin(async move { me.persist_oauth_completion(&server_id, tokens).await })
         });
 
         let me_change = self.clone();
@@ -1354,74 +802,24 @@ impl McpServers {
     async fn persist_oauth_completion(
         &self,
         server_id: &str,
-        is_vault: bool,
         tokens: OAuthCompletedTokens,
     ) -> Result<(), String> {
-        if is_vault {
-            let vault = self
-                .vault_client()
-                .ok_or_else(|| "Vault is unavailable to persist OAuth credentials".to_owned())?;
-            let existing = self
-                .get_vault_cached(server_id)
-                .ok_or_else(|| format!("MCP server '{server_id}' no longer exists"))?;
-            let scopes = if !tokens.scopes.is_empty() {
-                Some(tokens.scopes.clone())
-            } else if !existing.scopes.is_empty() {
-                Some(existing.scopes.clone())
-            } else {
-                None
-            };
-            let put_req = VaultPutConnectionRequest {
-                name: existing.name,
-                preset: existing.preset,
-                url: existing.url,
-                transport: Some(existing.transport),
-                enabled: Some(existing.enabled),
-                auth_kind: "oauth".into(),
-                material: Some(VaultConnectionMaterial::Oauth {
-                    access_token: tokens.access_token,
-                    refresh_token: tokens.refresh_token,
-                    token_type: tokens.token_type,
-                    expires_at: tokens.expires_at,
-                    token_endpoint: tokens.token_endpoint,
-                    client_id: tokens.client_id,
-                    client_secret: tokens.client_secret,
-                    scopes: scopes.clone(),
-                    resource: tokens.resource,
-                }),
-                authorized_devices: if existing.authorized_devices.is_empty() {
-                    None
-                } else {
-                    Some(existing.authorized_devices)
-                },
-                scopes,
-                account_label: existing.account_label,
-            };
-            let updated = vault
-                .put_connection(server_id, &put_req)
-                .await
-                .map_err(|e| e.message)?;
-            self.upsert_vault_cache(updated);
-            self.publish_snapshot();
-            Ok(())
-        } else {
-            let state = LocalOAuthState {
-                access_token: tokens.access_token,
-                refresh_token: tokens.refresh_token,
-                token_type: tokens.token_type,
-                expires_at: tokens.expires_at,
-                token_endpoint: tokens.token_endpoint,
-                client_id: tokens.client_id,
-                client_secret: tokens.client_secret,
-                scopes: tokens.scopes,
-                resource: tokens.resource,
-            };
-            self.local_store
-                .set_oauth_tokens(server_id, state, None)?
-                .ok_or_else(|| format!("MCP server '{server_id}' no longer exists"))?;
-            self.publish_snapshot();
-            Ok(())
-        }
+        let state = LocalOAuthState {
+            access_token: tokens.access_token,
+            refresh_token: tokens.refresh_token,
+            token_type: tokens.token_type,
+            expires_at: tokens.expires_at,
+            token_endpoint: tokens.token_endpoint,
+            client_id: tokens.client_id,
+            client_secret: tokens.client_secret,
+            scopes: tokens.scopes,
+            resource: tokens.resource,
+        };
+        self.local_store
+            .set_oauth_tokens(server_id, state, None)?
+            .ok_or_else(|| format!("MCP server '{server_id}' no longer exists"))?;
+        self.publish_snapshot();
+        Ok(())
     }
 }
 
@@ -1505,38 +903,6 @@ fn build_gateway_mcp_server(
         args,
         env,
         http: Some(McpHttp { url, headers }),
-    }
-}
-
-fn build_vault_static_material(
-    req: &UpsertMcpServerRequest,
-) -> Result<Option<VaultConnectionMaterial>, String> {
-    match req.auth_kind {
-        McpAuthKind::None | McpAuthKind::OAuth => Ok(None),
-        McpAuthKind::Bearer => {
-            let token = req
-                .bearer_token
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty());
-            match token {
-                Some(tok) => {
-                    let mut headers = req.headers.clone();
-                    headers.insert("Authorization".into(), format!("Bearer {tok}"));
-                    Ok(Some(VaultConnectionMaterial::Headers { headers }))
-                }
-                None => Ok(None),
-            }
-        }
-        McpAuthKind::Headers => {
-            if req.headers.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(VaultConnectionMaterial::Headers {
-                    headers: req.headers.clone(),
-                }))
-            }
-        }
     }
 }
 
@@ -1703,7 +1069,7 @@ mod tests {
     fn local_manager() -> (tempfile::TempDir, Arc<McpServers>) {
         let dir = tempfile::tempdir().unwrap();
         let profile = EngineProfile::local(dir.path()).unwrap();
-        let mgr = McpServers::new(&profile, dir.path(), "dev-local", None);
+        let mgr = McpServers::new(&profile, dir.path());
         (dir, mgr)
     }
 
@@ -1731,7 +1097,6 @@ mod tests {
         let (_dir, mgr) = local_manager();
         let mut rx = mgr.watch_snapshot();
         assert_eq!(rx.borrow().storage, McpStorage::Local);
-        assert!(!rx.borrow().vault_available);
         assert_eq!(rx.borrow().presets.len(), 10);
 
         // Upsert bearer remote server via RPC
@@ -2225,230 +1590,6 @@ mod tests {
         server_task.abort();
     }
 
-    #[tokio::test]
-    async fn vault_backed_manager_enrolls_puts_patches_and_verifies_signed_grant() {
-        use base64::Engine as _;
-        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
-        use ring::signature::{ED25519, UnparsedPublicKey};
-
-        let enrolled_pub: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-        let patch_count = Arc::new(AtomicUsize::new(0));
-        let put_count = Arc::new(AtomicUsize::new(0));
-
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let base = format!("http://127.0.0.1:{port}");
-
-        let enrolled_pub_srv = enrolled_pub.clone();
-        let patch_count_srv = patch_count.clone();
-        let put_count_srv = put_count.clone();
-        let server_task = tokio::spawn(async move {
-            loop {
-                let Ok((mut stream, _)) = listener.accept().await else {
-                    break;
-                };
-                let enrolled_pub = enrolled_pub_srv.clone();
-                let patch_count = patch_count_srv.clone();
-                let put_count = put_count_srv.clone();
-                tokio::spawn(async move {
-                    let mut buf = Vec::new();
-                    let mut chunk = [0u8; 4096];
-                    let header_end = loop {
-                        let Ok(n) = stream.read(&mut chunk).await else { return };
-                        if n == 0 {
-                            return;
-                        }
-                        buf.extend_from_slice(&chunk[..n]);
-                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            break pos + 4;
-                        }
-                    };
-                    let header_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
-                    let mut lines = header_str.lines();
-                    let first = lines.next().unwrap_or("");
-                    let mut parts = first.split_whitespace();
-                    let method = parts.next().unwrap_or("").to_owned();
-                    let path = parts.next().unwrap_or("").to_owned();
-                    let mut content_len = 0usize;
-                    for line in lines {
-                        if let Some((k, v)) = line.split_once(':')
-                            && k.trim().eq_ignore_ascii_case("content-length")
-                        {
-                            content_len = v.trim().parse().unwrap_or(0);
-                        }
-                    }
-                    while buf.len() - header_end < content_len {
-                        let Ok(n) = stream.read(&mut chunk).await else { break };
-                        if n == 0 {
-                            break;
-                        }
-                        buf.extend_from_slice(&chunk[..n]);
-                    }
-                    let req_body = String::from_utf8_lossy(&buf[header_end..]).into_owned();
-
-                    let (status, resp_body) = if method == "POST"
-                        && path == "/vault/org-1/devices/enroll"
-                    {
-                        let v: Value = serde_json::from_str(&req_body).unwrap();
-                        assert_eq!(v["kind"], "laptop");
-                        assert_eq!(v["deviceId"], "dev-laptop-1");
-                        *lock(&enrolled_pub) =
-                            Some(v["publicKey"].as_str().unwrap().to_owned());
-                        ("200 OK", r#"{"ok":true}"#.to_owned())
-                    } else if method == "PUT" && path == "/vault/org-1/connections/mcp%3Alinear" {
-                        put_count.fetch_add(1, Ordering::SeqCst);
-                        let v: Value = serde_json::from_str(&req_body).unwrap();
-                        assert_eq!(v["authKind"], "headers");
-                        assert_eq!(
-                            v["material"]["headers"]["Authorization"],
-                            "Bearer lin-tok-1"
-                        );
-                        (
-                            "200 OK",
-                            serde_json::json!({
-                                "id": "mcp:linear",
-                                "kind": "mcp",
-                                "name": v["name"],
-                                "preset": "linear",
-                                "url": v["url"],
-                                "transport": "http",
-                                "enabled": true,
-                                "authKind": "headers",
-                                "status": "connected",
-                                "headerKeys": ["Authorization"],
-                                "scopes": [],
-                                "authorizedDevices": ["*"],
-                                "updatedAt": 1700000000000i64
-                            })
-                            .to_string(),
-                        )
-                    } else if method == "PATCH" && path == "/vault/org-1/connections/mcp%3Alinear"
-                    {
-                        patch_count.fetch_add(1, Ordering::SeqCst);
-                        let v: Value = serde_json::from_str(&req_body).unwrap();
-                        (
-                            "200 OK",
-                            serde_json::json!({
-                                "id": "mcp:linear",
-                                "kind": "mcp",
-                                "name": v["name"].as_str().unwrap_or("Linear"),
-                                "preset": "linear",
-                                "url": v["url"].as_str().unwrap_or("https://mcp.linear.app/mcp"),
-                                "transport": "http",
-                                "enabled": true,
-                                "authKind": "headers",
-                                "status": "connected",
-                                "headerKeys": ["Authorization"],
-                                "scopes": [],
-                                "authorizedDevices": ["*"],
-                                "updatedAt": 1700000000001i64
-                            })
-                            .to_string(),
-                        )
-                    } else if method == "POST" && path == "/vault/org-1/connections/grant" {
-                        let v: Value = serde_json::from_str(&req_body).unwrap();
-                        let id = v["id"].as_str().unwrap();
-                        let device_id = v["deviceId"].as_str().unwrap();
-                        let ts = v["ts"].as_i64().unwrap();
-                        let sig = B64URL.decode(v["sig"].as_str().unwrap()).unwrap();
-                        let pub_b64 = lock(&enrolled_pub).clone().expect("device enrolled first");
-                        let pub_bytes = B64URL.decode(&pub_b64).unwrap();
-                        let msg = vault_client::vault_grant_message(
-                            "user-1",
-                            device_id,
-                            &format!("conn:{id}"),
-                            ts,
-                        );
-                        UnparsedPublicKey::new(&ED25519, &pub_bytes)
-                            .verify(msg.as_bytes(), &sig)
-                            .expect("valid Ed25519 grant signature");
-                        (
-                            "200 OK",
-                            serde_json::json!({
-                                "id": id,
-                                "url": "https://mcp.linear.app/mcp",
-                                "transport": "http",
-                                "headers": { "Authorization": "Bearer lin-tok-1" },
-                                "generation": 1
-                            })
-                            .to_string(),
-                        )
-                    } else {
-                        ("404 Not Found", r#"{"error":"not_found","message":"nope"}"#.to_owned())
-                    };
-
-                    let resp = format!(
-                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
-                        resp_body.len()
-                    );
-                    let _ = stream.write_all(resp.as_bytes()).await;
-                    let _ = stream.shutdown().await;
-                });
-            }
-        });
-
-        let dir = tempfile::tempdir().unwrap();
-        let profile = EngineProfile::synced(dir.path(), "org-1", "user-1");
-        let signer = VaultDeviceSigner::Laptop(Arc::new(LaptopDeviceKey::new(
-            dir.path(),
-            "dev-laptop-1",
-        )));
-        let vault = Arc::new(VaultClient::new(
-            &base,
-            "org-1",
-            "user-1",
-            Arc::new(zeron_rpc::StaticToken("user-bearer".into())),
-            signer,
-            build_http_client(),
-        ));
-        let mgr = McpServers::with_vault_client(&profile, dir.path(), "dev-laptop-1", Some(vault));
-        assert!(mgr.snapshot().vault_available);
-        assert_eq!(mgr.snapshot().storage, McpStorage::Vault);
-
-        // 1. Create bearer server -> PUT to Vault
-        mgr.upsert_server(UpsertMcpServerRequest {
-            id: Some("linear".into()),
-            name: "Linear".into(),
-            preset: Some("linear".into()),
-            transport: McpTransport::Http,
-            url: Some("https://mcp.linear.app/mcp".into()),
-            auth_kind: McpAuthKind::Bearer,
-            bearer_token: Some("lin-tok-1".into()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-        assert_eq!(put_count.load(Ordering::SeqCst), 1);
-
-        // 2. Rename without re-sending bearer token -> PATCH (preserves stored Vault material!)
-        mgr.upsert_server(UpsertMcpServerRequest {
-            id: Some("linear".into()),
-            name: "Linear Prod".into(),
-            preset: Some("linear".into()),
-            transport: McpTransport::Http,
-            url: Some("https://mcp.linear.app/mcp".into()),
-            auth_kind: McpAuthKind::Bearer,
-            bearer_token: None,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-        assert_eq!(put_count.load(Ordering::SeqCst), 1);
-        assert_eq!(patch_count.load(Ordering::SeqCst), 1);
-        assert_eq!(mgr.snapshot().servers[0].name, "Linear Prod");
-
-        // 3. Resolve upstream -> lazily enrolls laptop Ed25519 key + verifies Ed25519 grant signature
-        let upstream = mgr.resolve_upstream("linear", false).await.unwrap();
-        assert_eq!(upstream.url, "https://mcp.linear.app/mcp");
-        assert_eq!(
-            upstream.headers.get("Authorization").map(String::as_str),
-            Some("Bearer lin-tok-1")
-        );
-        assert!(dir.path().join("vault-device-key").exists());
-
-        server_task.abort();
-    }
-
     fn view(id: &str, name: &str, preset: Option<&str>, label: Option<&str>) -> McpServerView {
         McpServerView {
             id: id.into(),
@@ -2576,91 +1717,6 @@ mod tests {
         };
         // (The keyed one has no key stored in this local test: only Personal is ready.)
         assert_eq!(route("linear_personal"), Some(ep.server_url("linear-2")));
-    }
-
-    /// A run lists the vault's servers again once its list is stale, and only
-    /// then: a server connected on another device reaches this one's runs.
-    #[tokio::test]
-    async fn runs_relist_the_vaults_servers_once_stale() {
-        let lists = Arc::new(AtomicUsize::new(0));
-        // The vault's servers: Linear, then Context7 too (added elsewhere).
-        let with_context7 = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        let (lists_srv, more_srv) = (lists.clone(), with_context7.clone());
-        let server_task = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let (lists, more) = (lists_srv.clone(), more_srv.clone());
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 4096];
-                    let n = stream.read(&mut buf).await.unwrap_or(0);
-                    let head = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    let conn = |id: &str, name: &str| {
-                        serde_json::json!({
-                            "id": format!("mcp:{id}"), "kind": "mcp", "name": name, "preset": id,
-                            "url": format!("https://mcp.{id}.test/mcp"), "transport": "http",
-                            "enabled": true, "authKind": "none", "status": "connected",
-                            "headerKeys": [], "scopes": [], "authorizedDevices": ["*"],
-                            "updatedAt": 1700000000000i64
-                        })
-                    };
-                    let body = if head.starts_with("GET /vault/org-1/connections?kind=mcp ") {
-                        lists.fetch_add(1, Ordering::SeqCst);
-                        let mut connections = vec![conn("linear", "Linear")];
-                        if more.load(Ordering::SeqCst) {
-                            connections.push(conn("context7", "Context7"));
-                        }
-                        serde_json::json!({ "disabled": false, "connections": connections }).to_string()
-                    } else {
-                        r#"{"error":"not_found","message":"nope"}"#.to_owned()
-                    };
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = stream.write_all(resp.as_bytes()).await;
-                    let _ = stream.shutdown().await;
-                });
-            }
-        });
-
-        let dir = tempfile::tempdir().unwrap();
-        let profile = EngineProfile::synced(dir.path(), "org-1", "user-1");
-        let signer = VaultDeviceSigner::Laptop(Arc::new(LaptopDeviceKey::new(dir.path(), "dev-1")));
-        let vault = Arc::new(VaultClient::new(
-            &base,
-            "org-1",
-            "user-1",
-            Arc::new(zeron_rpc::StaticToken("user-bearer".into())),
-            signer,
-            build_http_client(),
-        ));
-        let mgr = McpServers::with_vault_client(&profile, dir.path(), "dev-1", Some(vault));
-        let names = |mgr: &McpServers| -> Vec<String> {
-            let mut out: Vec<String> = mgr.snapshot().servers.into_iter().map(|s| s.id).collect();
-            out.sort();
-            out
-        };
-
-        // A run with no list yet: listed (the start's own listing may be it).
-        mgr.refresh_for_run().await;
-        assert_eq!(names(&mgr), ["linear"]);
-        let listed = lists.load(Ordering::SeqCst);
-        assert!(listed >= 1);
-
-        // Another run within the age: no listing.
-        with_context7.store(true, Ordering::SeqCst);
-        mgr.refresh_for_run().await;
-        assert_eq!(lists.load(Ordering::SeqCst), listed);
-        assert_eq!(names(&mgr), ["linear"]);
-
-        // Past the age: listed again, and Context7 (added elsewhere) is there.
-        *lock(&mgr.vault_listed_at) = Some(Instant::now() - RUN_REFRESH_AGE - Duration::from_secs(1));
-        mgr.refresh_for_run().await;
-        assert_eq!(lists.load(Ordering::SeqCst), listed + 1);
-        assert_eq!(names(&mgr), ["context7", "linear"]);
-
-        server_task.abort();
     }
 
     struct NoopRpc;

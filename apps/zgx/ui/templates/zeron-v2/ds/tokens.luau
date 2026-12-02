@@ -505,9 +505,8 @@ function M.setup()
 			-- A setup step that asks for something: the one width its field,
 			-- the address or note under it and the way on share (a name's
 			-- worth of field, narrower than the hero's measure, so the three
-			-- read as one shape); and a step that lists (the organizations
-			-- you're in): a row's tile, its two lines and the control at its
-			-- end.
+			-- read as one shape); and a step that lists (your agents): a
+			-- row's tile, its two lines and the control at its end.
 			form = { measure = 360, list = 480 },
 			option = { bg = "{surface.base}", edge = "{border}", ring = "{accent}" },
 			-- Display type: Geist, large and tight, for the few words that open
@@ -516,47 +515,6 @@ function M.setup()
 			-- A window's own opaque background, where it has no glass
 			-- (onboarding): the themes give it a colour of its own.
 			window = "{surface.base}",
-			-- A wall of member cards beside or behind a screen's words: the
-			-- window's own colour laid over each card, so a printed card
-			-- stands in the room's light rather than shining out of it (the
-			-- dark theme dims them a little; light, where the paper is near
-			-- the window's own white, leaves them be). Lifted from the card
-			-- under the pointer.
-			-- `veil`: the same laid thick, for a wall that is the room's
-			-- wallpaper behind the words (a field of small cards, each one
-			-- shown whole only under the pointer). And each card's shadow
-			-- there: the card's own on a light window, none on a dark one,
-			-- where many pooled into a halo.
-			wall = {
-				scrim = "alpha({zeron.window}, 0)",
-				veil = "alpha({zeron.window}, 0.56)",
-				shadow = "{zeron.card.shadow}",
-			},
-			-- A member card: a printed card, the same in either theme. Paper,
-			-- its inks (strong, muted, faint, and a violet one),
-			-- rules; its type (sans for the name, mono for the rest) and its
-			-- shadow.
-			card = {
-				paper = "#f1efe8",
-				ink = "#161616",
-				muted = "#55534e",
-				faint = "#9a978e",
-				violet = "#5a46c8",
-				rule = "#16161633",
-				light = "#ffffff",
-				pill = "#16161680",
-				edge = "#0000001f",
-				caption = "{text.tertiary}",
-				mono = "{font.mono}",
-				size = { name = 34, tagline = 12, number = 12, mark = 16, tag = 11, caption = 11, badge = 10 },
-				shadow = "0 24 48 0 #0000004d",
-				-- Its corners: a printed card's, apart from the interface's
-				-- radius scale.
-				radius = 16,
-				-- A card shown as a gift: how much its own sky, blurred large
-				-- behind it, lights the window.
-				glow = 0.5,
-			},
 			-- A harness mark's tile (light in both themes: the marks are drawn
 			-- for white).
 			mark = { bg = "#ffffff", border = "#ffffffcc" },

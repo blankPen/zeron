@@ -64,7 +64,8 @@ rusqlite = { version = "0.32", features = ["bundled", "limits", "hooks"] }
 # and plugins granted "network". Nothing else of the runner.
 zgx-run = { git = "https://github.com/zeronsh/zgx", rev = "b9e744dddf5f05affba571f0c69aa579c34e1e3a", default-features = false, features = ["fetch"] }
 # `webp`: `ui.image` decodes through this crate, by what its features
-# allow, so turning WebP on here is all it takes (the member cards' art).
+# allow, so turning WebP on here is all it takes (pictures in chats and
+# plugins may be WebP).
 # `ico`: sites' favicons (the browser tab's: src/favicons.rs), most of
 # which are .ico files (Facebook's; any site with only /favicon.ico).
 image = { version = "0.25.10", default-features = false, features = ["webp", "ico"] }
