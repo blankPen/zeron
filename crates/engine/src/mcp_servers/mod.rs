@@ -5,6 +5,7 @@
 //! - Local-only atomic `0600` store ([`local_store`])
 //! - Standards-compliant OAuth 2.1 + PKCE `S256` + RFC 7591 DCR client ([`oauth`])
 //! - Loopback MCP Gateway implementing [`zeron_mcp::http::ExternalMcpProxy`] ([`gateway`])
+//! - One engine-hosted upstream client pool for every managed MCP server ([`pool`])
 //! - All 10 managed MCP server RPC methods (`WatchMcpServers`, `ListMcpServers`,
 //!   `UpsertMcpServer`, `SetMcpServerEnabled`, `DeleteMcpServer`, `StartMcpAuth`,
 //!   `PollMcpAuth`, `CancelMcpAuth`, `DisconnectMcpAuth`, `RefreshMcpServers`)
@@ -14,6 +15,7 @@
 pub mod gateway;
 pub mod local_store;
 pub mod oauth;
+pub mod pool;
 pub mod presets;
 mod requests;
 
@@ -82,16 +84,32 @@ pub fn handles(method: &str) -> bool {
 #[derive(Clone)]
 pub struct ResolvedUpstream {
     pub url: String,
+    pub transport: McpTransport,
     pub headers: BTreeMap<String, String>,
     pub is_oauth: bool,
+    /// OAuth credential generation this upstream was resolved at (a 401 on it
+    /// means "refresh once, then rebind", never "replay against whoever holds
+    /// the account now").
+    pub generation: Option<i64>,
+    /// Monotonic configuration revision of the server this upstream belongs
+    /// to: it advances when the server's configuration changes, and stays
+    /// put across an ordinary OAuth token refresh.
+    pub config_revision: u64,
+    /// Authoritative Vault account/configuration revision. This fork keeps
+    /// every MCP server on this device, so it is always `None`.
+    pub vault_config_revision: Option<i64>,
 }
 
 impl std::fmt::Debug for ResolvedUpstream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ResolvedUpstream")
-            .field("url", &self.url)
+            .field("url_origin", &gateway::url_origin(&self.url))
+            .field("transport", &self.transport)
             .field("header_keys", &self.headers.keys().collect::<Vec<_>>())
             .field("is_oauth", &self.is_oauth)
+            .field("generation", &self.generation)
+            .field("config_revision", &self.config_revision)
+            .field("vault_config_revision", &self.vault_config_revision)
             .finish()
     }
 }
@@ -109,6 +127,8 @@ pub struct McpServers {
     answering: Mutex<std::collections::HashSet<String>>,
     /// This device's windows following the servers: who a request can ask.
     windows: Arc<std::sync::atomic::AtomicUsize>,
+    /// Shared upstream MCP client pool (lazily created once per engine).
+    pool: std::sync::OnceLock<Arc<pool::McpClientPool>>,
 }
 
 impl McpServers {
@@ -133,6 +153,7 @@ impl McpServers {
             requests: Mutex::new(Vec::new()),
             answering: Mutex::default(),
             windows: Arc::default(),
+            pool: std::sync::OnceLock::new(),
         });
 
         manager.publish_snapshot();
@@ -145,6 +166,36 @@ impl McpServers {
         Arc::new(McpGateway::new(self.clone()))
     }
 
+    /// Return (creating once) the engine-hosted [`pool::McpClientPool`] sharing
+    /// one upstream client per configured external MCP server.
+    pub fn pool(self: &Arc<Self>) -> Arc<pool::McpClientPool> {
+        self.pool
+            .get_or_init(|| pool::McpClientPool::new(self))
+            .clone()
+    }
+
+    /// Trait-object handle to [`Self::pool`] for `zeron-mcp`.
+    pub fn external_pool(self: &Arc<Self>) -> Arc<dyn zeron_mcp::ExternalMcpPool> {
+        self.pool()
+    }
+
+    pub(super) fn local_server(&self, id: &str) -> Option<LocalMcpServer> {
+        self.local_store.get(id)
+    }
+
+    /// Current monotonic configuration revision for a managed MCP server, used
+    /// by [`pool::McpClientPool`] to verify session bindings and detect races
+    /// between connect and configuration edits.
+    pub(super) fn config_revision(&self, id: &str) -> Option<u64> {
+        self.local_store.get(id).map(|s| s.config_revision)
+    }
+
+    fn invalidate_pool_server(&self, id: &str) {
+        if let Some(pool) = self.pool.get() {
+            pool.invalidate_server(id);
+        }
+    }
+
     /// Subscribe to live [`McpServersSnapshot`] updates.
     pub fn watch_snapshot(&self) -> watch::Receiver<McpServersSnapshot> {
         self.snapshot_tx.subscribe()
@@ -155,9 +206,13 @@ impl McpServers {
         self.build_snapshot()
     }
 
-    /// Cancel any pending interactive OAuth flows on engine shutdown.
+    /// Cancel any pending interactive OAuth flows and close pooled MCP
+    /// sessions (including shared local stdio child processes) on shutdown.
     pub fn shutdown(&self) {
         self.oauth_flows.shutdown();
+        if let Some(pool) = self.pool.get() {
+            pool.shutdown();
+        }
     }
 
     /// Before a run: nothing to re-list (the servers live on this device).
@@ -214,10 +269,27 @@ impl McpServers {
         server_id: &str,
         force_refresh: bool,
     ) -> Result<ResolvedUpstream, String> {
+        self.resolve_upstream_with_generation(server_id, force_refresh, None)
+            .await
+    }
+
+    /// Like [`Self::resolve_upstream`], passing `failed_generation` on a 401
+    /// retry so an already-refreshed grant is never refreshed twice.
+    pub async fn resolve_upstream_with_generation(
+        &self,
+        server_id: &str,
+        force_refresh: bool,
+        failed_generation: Option<i64>,
+    ) -> Result<ResolvedUpstream, String> {
         if self.local_store.contains(server_id) {
             let result = self
                 .local_store
-                .resolve_upstream(server_id, force_refresh, &self.http)
+                .resolve_upstream_with_generation(
+                    server_id,
+                    force_refresh,
+                    failed_generation,
+                    &self.http,
+                )
                 .await;
             if result.is_err() {
                 self.publish_snapshot();
@@ -225,8 +297,12 @@ impl McpServers {
             let local = result?;
             return Ok(ResolvedUpstream {
                 url: local.url,
+                transport: local.transport,
                 headers: local.headers,
                 is_oauth: local.is_oauth,
+                generation: local.generation,
+                config_revision: local.config_revision,
+                vault_config_revision: None,
             });
         }
 
@@ -243,12 +319,47 @@ impl McpServers {
     ///   command (`ZERON_MCP_URL`, `ZERON_MCP_TOKEN`).
     /// - Local (`Stdio`) servers that are enabled get direct stdio configs.
     /// - Never emits a server named `"zeron"`.
+    /// Construct [`McpServer`] entries to stamp into `RunRequest.extra_mcp`
+    /// for an agent run, minting one narrowly scoped external-gateway [`Grant`]
+    /// per remote managed server so each native MCP attachment can reach ONLY
+    /// its own `/mcp/server/{id}` route (never `/mcp`, `/mcp/pool/*`, or any
+    /// other external server) and works over loopback TCP even on Unix
+    /// CLI-only runs.
+    ///
+    /// - Remote (`Http` / `Sse`) servers that are enabled and ready (`Connected`
+    ///   or `auth_kind == None`) get dual-transport configs pointing at the
+    ///   loopback MCP Gateway (`endpoint.server_url(&id)`) with a server-scoped
+    ///   bearer token AND fallback `mcp-proxy` stdio command.
+    /// - Local (`Stdio`) servers that are enabled get direct stdio configs.
+    /// - Never emits a server named `"zeron"`.
     pub fn extra_mcp_servers(
         &self,
         endpoint: Option<&zeron_mcp::http::McpHttpServer>,
-        grant_token: Option<&str>,
+        origin: Option<&zeron_mcp::Origin>,
+    ) -> (Vec<McpServer>, Vec<zeron_mcp::http::Grant>) {
+        self.build_extra_mcp_servers(endpoint, origin, true)
+    }
+
+    /// Construct the exact same logical [`McpServer`] entries for digest
+    /// calculation (e.g. `expected_extra_mcp_key`) WITHOUT minting any grants.
+    /// Ephemeral gateway bearer tokens are replaced by an empty placeholder
+    /// (which `extra_mcp_digest` ignores), so warm-start and parked-session
+    /// digests match the stamped run identically.
+    pub fn extra_mcp_server_descriptors(
+        &self,
+        endpoint: Option<&zeron_mcp::http::McpHttpServer>,
     ) -> Vec<McpServer> {
+        self.build_extra_mcp_servers(endpoint, None, false).0
+    }
+
+    fn build_extra_mcp_servers(
+        &self,
+        endpoint: Option<&zeron_mcp::http::McpHttpServer>,
+        origin: Option<&zeron_mcp::Origin>,
+        mint_grants: bool,
+    ) -> (Vec<McpServer>, Vec<zeron_mcp::http::Grant>) {
         let mut out = Vec::new();
+        let mut grants = Vec::new();
         let mut seen = HashSet::new();
         seen.insert(RESERVED_SERVER_ID.to_owned());
 
@@ -269,6 +380,39 @@ impl McpServers {
                 .cloned()
                 .unwrap_or_else(|| id.to_owned())
         };
+
+        let make_gateway_server =
+            |id: &str| -> Option<(McpServer, Option<zeron_mcp::http::Grant>)> {
+                let ep = endpoint?;
+                if mint_grants {
+                    let orig = origin?;
+                    match ep.grant_external_server(orig.clone(), id.to_owned()) {
+                        Ok(grant) => {
+                            let server = build_gateway_mcp_server(
+                                &agent_name(id),
+                                id,
+                                ep,
+                                grant.token(),
+                                &proxy_cmd,
+                            );
+                            Some((server, Some(grant)))
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                server = %id,
+                                error = %err,
+                                "mcp: could not mint scoped external gateway grant"
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    Some((
+                        build_gateway_mcp_server(&agent_name(id), id, ep, "", &proxy_cmd),
+                        None,
+                    ))
+                }
+            };
 
         // Local servers (both Stdio and local-only Http/Sse).
         for server in self.local_store.list_raw() {
@@ -299,24 +443,30 @@ impl McpServers {
                     if !seen.insert(server.id.clone()) {
                         continue;
                     }
-                    if let (Some(ep), Some(token)) = (endpoint, grant_token) {
-                        out.push(build_gateway_mcp_server(&agent_name(&server.id), &server.id, ep, token, &proxy_cmd));
+                    if let Some((srv, grant)) = make_gateway_server(&server.id) {
+                        out.push(srv);
+                        if let Some(g) = grant {
+                            grants.push(g);
+                        }
                     }
                 }
             }
         }
 
-        // What each run gets, and what it can't (no endpoint or grant: a
-        // remote server can't reach its gateway), so a missing tool is
-        // explained in the log.
-        let names: Vec<&str> = out.iter().map(|s| s.name.as_str()).collect();
-        tracing::info!(
-            servers = ?names,
-            gateway = endpoint.is_some(),
-            grant = grant_token.is_some(),
-            "mcp: managed servers for a run"
-        );
-        out
+        if mint_grants {
+            // What each run gets, and what it can't (no endpoint or origin: a
+            // remote server can't reach its gateway), so a missing tool is
+            // explained in the log.
+            let names: Vec<&str> = out.iter().map(|s| s.name.as_str()).collect();
+            tracing::info!(
+                servers = ?names,
+                gateway = endpoint.is_some(),
+                grants = grants.len(),
+                "mcp: managed servers for a run"
+            );
+        }
+
+        (out, grants)
     }
 
     /// Dispatch any of the 10 managed MCP server RPC methods.
@@ -488,9 +638,12 @@ impl McpServers {
                     },
                     last_error: None,
                     reauth_required: false,
+                    oauth_generation: 0,
+                    config_revision: 0,
                     updated_at: 0,
                 };
                 self.local_store.upsert(record)?;
+                self.invalidate_pool_server(&id);
                 return Ok(self.publish_snapshot());
             }
             McpTransport::Http | McpTransport::Sse => {
@@ -641,9 +794,16 @@ impl McpServers {
             } else {
                 false
             },
+            oauth_generation: if same_auth {
+                existing.as_ref().map_or(0, |e| e.oauth_generation)
+            } else {
+                0
+            },
+            config_revision: 0,
             updated_at: 0,
         };
         self.local_store.upsert(record)?;
+        self.invalidate_pool_server(&id);
         Ok(())
     }
 
@@ -696,6 +856,7 @@ impl McpServers {
         let id = strip_mcp_prefix(id.trim());
         if self.local_store.contains(id) {
             self.local_store.set_enabled(id, enabled)?;
+            self.invalidate_pool_server(id);
             return Ok(self.publish_snapshot());
         }
         Err(format!("MCP server '{id}' not found"))
@@ -710,6 +871,7 @@ impl McpServers {
         if !removed {
             return Err(format!("MCP server '{id}' not found"));
         }
+        self.invalidate_pool_server(id);
         Ok(self.publish_snapshot())
     }
 
@@ -720,6 +882,7 @@ impl McpServers {
 
         if self.local_store.contains(id) {
             self.local_store.disconnect_auth(id)?;
+            self.invalidate_pool_server(id);
             return Ok(self.publish_snapshot());
         }
         Err(format!("MCP server '{id}' not found"))
@@ -818,6 +981,7 @@ impl McpServers {
         self.local_store
             .set_oauth_tokens(server_id, state, None)?
             .ok_or_else(|| format!("MCP server '{server_id}' no longer exists"))?;
+            self.invalidate_pool_server(server_id);
         self.publish_snapshot();
         Ok(())
     }
@@ -996,7 +1160,16 @@ fn assign_agent_names(servers: &mut [McpServerView]) {
             };
             let mut name = wanted.clone();
             let mut n = 2;
-            while taken.contains(&name) {
+            // An agent name must not read as ANOTHER server's raw id: the
+            // pooled client resolves an advertised agent name first, so a
+            // collision would route a call to the wrong server.
+            let collides_other_id = |cand: &str| {
+                servers
+                    .iter()
+                    .enumerate()
+                    .any(|(j, s)| j != i && s.id.eq_ignore_ascii_case(cand))
+            };
+            while taken.contains(&name) || collides_other_id(&name) {
                 let suffix = format!("_{n}");
                 let keep = wanted.len().min(MAX_AGENT_NAME_LEN - suffix.len());
                 name = format!("{}{suffix}", &wanted[..keep]);
@@ -1246,17 +1419,24 @@ mod tests {
         let ep = McpHttpServer::bind_with_external(factory, Some(mgr.gateway()))
             .await
             .unwrap();
-        let grant = ep.grant(zeron_mcp::Origin::default()).unwrap();
+        let run_grant = ep.grant(zeron_mcp::Origin::default()).unwrap();
 
-        let extra = mgr.extra_mcp_servers(Some(&ep), Some(grant.token()));
+        let (extra, extra_grants) = mgr.extra_mcp_servers(Some(&ep), Some(run_grant.origin()));
         assert_eq!(extra.len(), 2);
+        assert_eq!(extra_grants.len(), 1, "one scoped gateway grant per remote server");
+        let scoped_token = extra_grants[0].token();
+        assert_ne!(
+            scoped_token,
+            run_grant.token(),
+            "external gateway must mint a dedicated capability separate from the general run grant"
+        );
 
         let remote = extra.iter().find(|s| s.name == "context7").unwrap();
         let http = remote.http.as_ref().expect("remote has http config");
         assert_eq!(http.url, ep.server_url("context7"));
         assert_eq!(
             http.headers.get("Authorization").map(String::as_str),
-            Some(format!("Bearer {}", grant.token()).as_str())
+            Some(format!("Bearer {}", scoped_token).as_str())
         );
         assert_eq!(
             remote.env.get(McpServer::URL_ENV).map(String::as_str),
@@ -1264,7 +1444,7 @@ mod tests {
         );
         assert_eq!(
             remote.env.get(McpServer::TOKEN_ENV).map(String::as_str),
-            Some(grant.token())
+            Some(scoped_token)
         );
         assert_eq!(remote.args, vec![crate::sessions::MCP_PROXY_SUBCOMMAND.to_owned()]);
 
@@ -1543,7 +1723,12 @@ mod tests {
         let ep = McpHttpServer::bind_with_external(factory, Some(mgr.gateway()))
             .await
             .unwrap();
-        let grant = ep.grant(zeron_mcp::Origin::default()).unwrap();
+        let run_grant = ep.grant(zeron_mcp::Origin::default()).unwrap();
+        // An external server is reached only with a grant scoped to THAT
+        // server: the general run grant must not open `/mcp/server/{id}`.
+        let scoped_grant = ep
+            .grant_external_server(zeron_mcp::Origin::default(), "mock-oauth")
+            .unwrap();
         let client = reqwest::Client::new();
 
         // Missing grant token -> 401
@@ -1556,10 +1741,21 @@ mod tests {
             .unwrap();
         assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
 
-        // Valid grant token -> proxied through McpGateway -> upstream 200 OK
+        // The general run grant must NOT open an external server's route.
+        let general_refused = client
+            .post(ep.server_url("mock-oauth"))
+            .bearer_auth(run_grant.token())
+            .header("content-type", "application/json")
+            .body(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(general_refused.status(), reqwest::StatusCode::FORBIDDEN);
+
+        // Server-scoped gateway grant -> proxied through McpGateway -> upstream 200 OK
         let ok = client
             .post(ep.server_url("mock-oauth"))
-            .bearer_auth(grant.token())
+            .bearer_auth(scoped_grant.token())
             .header("content-type", "application/json")
             .header("accept", "application/json")
             .body(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
@@ -1709,9 +1905,9 @@ mod tests {
             )))
         });
         let ep = McpHttpServer::bind_with_external(factory, Some(mgr.gateway())).await.unwrap();
-        let grant = ep.grant(zeron_mcp::Origin::default()).unwrap();
+        let origin = zeron_mcp::Origin::default();
         mgr.upsert_server(linear(Some("linear-2"), Some("Personal"))).await.unwrap();
-        let extra = mgr.extra_mcp_servers(Some(&ep), Some(grant.token()));
+        let (extra, _grants) = mgr.extra_mcp_servers(Some(&ep), Some(&origin));
         let route = |name: &str| {
             extra.iter().find(|s| s.name == name).and_then(|s| s.http.as_ref()).map(|h| h.url.clone())
         };
