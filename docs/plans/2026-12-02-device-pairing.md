@@ -41,7 +41,7 @@ take `ZERON_RELAY_URL` as the override (see `relay/DEPLOY.md`).
 | 1 — Node relay: device auth, `/pair/*`, key delivery | **done** | `relay/` |
 | 2 — rooms ported to Node | **done**: registry, device and chat2 rooms | `relay/src/registry-room.ts`, `relay/src/device-room.ts`, `relay/src/chat-room.ts` |
 | 3 — client sync on `group_id` | **done on the payload surface**: pairing is the default identity, `groups/<group>/<device>` profiles, pairing RPCs, and **the group key seals every row, push and checkpoint** (AES-256-GCM envelope, versioned); the registry room's metadata is still plain | `crates/engine/src/pairing.rs`, `crates/engine/src/auth.rs`, `crates/sync/src/cipher.rs`, `crates/sync/src/chat_client.rs` |
-| 4 — zgx/UIs | **done**: onboarding pairing screen, Settings → Devices (code/approve/revoke, pending claims), localised; QR pending | `apps/zgx/ui/screens/onboarding/signin.luau`, `apps/zgx/ui/screens/settings/devices.luau` |
+| 4 — zgx/UIs | **done**: onboarding pairing screen, Settings → Devices (code/approve/revoke, pending claims, the device's name, the relay's state as a mark), localised; the code is shown as a QR code to scan plus the words to copy | `apps/zgx/ui/screens/onboarding/signin.luau`, `apps/zgx/ui/screens/settings/devices.luau` |
 | 5 — delete WorkOS/org code, migrate data | **Rust/zgx/edge done**: engine, CLI, zgx, launch/cli env, RPC surface; data migration with the legacy-group proposal and the local→group adoption; the Workers edge is deleted, and the CLI/app default to the configurable relay endpoint | — |
 | 6 — iOS/Android | **FFI done**: the mobile library exposes device, code, claim, collect, pending, approve, reject, peers, revoke and unpair; the platform UI still signs in the old way | `crates/mobile/src/client_ffi/pairing.rs` |
 
@@ -82,11 +82,37 @@ Deliberate additions to this document:
 **Open UX issue.** "Self-contained" costs length: 185 wire bytes is 296 base32
 characters, which nobody types. That is inherent to embedding both public keys
 plus a signature, and the decision that codes are device-generated rules out
-shortening it with a relay-side record. Phase 4 must therefore present the code
-as a QR code plus copy/paste; the parser already accepts dashes, spaces, and any
-case so a pasted code works. If typed entry is required after all, the code
-format — not the relay — is what has to change (for example, a device-signed
-short handle whose key is published out of band).
+shortening it with a relay-side record. The code is therefore presented as a QR
+code to scan plus the words to copy and paste — the engine draws the picture
+(`qrcode`'s SVG renderer), both UIs show it. The parser already accepts dashes,
+spaces, and any case so a pasted code works. If typed entry is required after
+all, the code format — not the relay — is what has to change (for example, a
+device-signed short handle whose key is published out of band).
+
+### Try it locally
+
+Two devices on one machine — the second one needs no interface at all:
+
+```bash
+# A: the app, in development mode (the script builds the engine itself)
+ZERON_RELAY_URL=http://<relay> scripts/staging-app.sh
+
+# B: an engine of its own, with its own data dir
+export ZERON_DATA_DIR=/tmp/zeron-b ZERON_IPC_PORT=27655
+export ZERON_RELAY_URL=http://<relay>
+zeron login      # paste the code A shows; it waits for A's approval
+zeron headless   # it stays in the group, so A can reach its data
+```
+
+A: Settings → Devices → "Show code" (a QR to scan, the words to copy), then
+approve the claim. B pastes the code and waits.
+
+Without clicking anything, the whole exchange over a relay:
+
+```bash
+cargo test -p zeron-engine --test pairing_relay                            # a local relay
+ZERON_PAIRING_E2E_RELAY=http://<relay> cargo test -p zeron-engine --test pairing_relay
+```
 
 ## Goal
 

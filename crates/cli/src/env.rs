@@ -27,6 +27,18 @@ pub fn resolve(var: impl Fn(&str) -> Option<String>, file: Option<String>) -> St
     configured(var).or(file).unwrap_or_else(|| DEFAULT_RELAY_URL.into())
 }
 
+/// The relay's base URL for a data dir: the environment, else that dir's
+/// file, else `fallback`.
+///
+/// The desktop app's engine keeps the address in its own data dir (a
+/// development build's engine has its own), so the file it reads is that
+/// one — not the app's.
+pub fn relay_url_for(data_dir: &std::path::Path, fallback: &str) -> String {
+    configured(|key| std::env::var(key).ok())
+        .or_else(|| relay_url_file(data_dir))
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
 /// The environment alone (the file is [`relay_url_file`]'s).
 pub fn relay_url_from(var: impl Fn(&str) -> Option<String>) -> String {
     resolve(var, None)
@@ -34,7 +46,10 @@ pub fn relay_url_from(var: impl Fn(&str) -> Option<String>) -> String {
 
 fn configured(var: impl Fn(&str) -> Option<String>) -> Option<String> {
     let set = |key: &str| var(key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-    set("ZERON_RELAY_URL").or_else(|| set("ZERON_EDGE_URL"))
+    // `ZERON_ZGX_EDGE` is the desktop app's former name for the same thing.
+    set("ZERON_RELAY_URL")
+        .or_else(|| set("ZERON_ZGX_EDGE"))
+        .or_else(|| set("ZERON_EDGE_URL"))
 }
 
 /// `<data dir>/relay-url`, when it names one.

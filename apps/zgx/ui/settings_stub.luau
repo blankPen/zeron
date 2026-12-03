@@ -38,6 +38,12 @@ local photo_word = ui.state("settings_stub_photo_word", "ok")
 -- The last square a photo was cut at, for a test to read.
 local last_crop = ui.state("settings_stub_last_crop", {} :: any)
 local photo_n = 0
+-- The relay's address, as Settings keeps it, and what it answers: "relay",
+-- "no_relay" or "offline" (a host named "offline.example" answers nothing,
+-- "notrelay.example" something that isn't a relay).
+local relay_url = "http://127.0.0.1:27641"
+local relay_source = "default"
+local relay_reach = "relay"
 
 local function log(entry: string)
 	calls:push(entry)
@@ -81,6 +87,29 @@ local engine: { [string]: any } = {
 	GetCodeMode = { supported = { "codex", "muse" }, enabled = {} },
 	GetZeronMcpOnly = { supported = { "claude-code", "codex", "pi" }, on = {} },
 	GetBackgroundSettings = { keepRunningAfterQuit = true },
+	-- This device's pairing (Settings → Devices): its name, and the group it
+	-- is paired into.
+	PairingStatus = {
+		deviceId = "d_pair",
+		paired = true,
+		groupId = "0123456789abcdef",
+		name = "Ada's Mac",
+	},
+	-- The claims waiting on this device, and the group's other devices.
+	PairingPending = { claims = {} },
+	PairingPeers = { peers = {} },
+	-- A pairing code this device minted: the words to copy, and the picture
+	-- to scan (the engine draws it; the stub keeps a small one).
+	PairingCode = {
+		code = "abcde-fghij-klmno-pqrst-uvwxy-01234-56789-abcde-fghij-klmno-pqrst-uvwxy-01234-56789",
+		codeId = "c_pair",
+		groupId = "0123456789abcdef",
+		expiresAt = os.time() + 600,
+		qrSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="8" height="8">'
+			.. '<rect width="8" height="8" fill="#fff"/>'
+			.. '<rect width="4" height="4" fill="#000"/>'
+			.. '<rect x="4" y="4" width="4" height="4" fill="#000"/></svg>',
+	},
 }
 local banners = { desktop = true, background_only = true, agent_updates = true }
 
@@ -167,8 +196,45 @@ local answers: { [string]: (arg: any) -> any } = {
 		end
 		return settled(true)
 	end,
+	-- The relay's address (Settings → Devices): the stub keeps it in a
+	-- variable, the way the app keeps it in the engine's data dir.
+	["settings.relay.get"] = function()
+		return settled({ url = relay_url, source = relay_source, reach = relay_reach })
+	end,
+	["settings.relay.set"] = function(arg: any)
+		local url = tostring(arg.url or "")
+		log(`settings.relay.set:{url}`)
+		if string.sub(url, 1, 7) ~= "http://" and string.sub(url, 1, 8) ~= "https://" then
+			return settled(nil, "invalid")
+		end
+		-- Only a relay is kept, as the host checks: nothing answering, or
+		-- something else, is refused.
+		if string.find(url, "offline%.example", 1) then
+			return settled(nil, "unreachable")
+		end
+		if string.find(url, "notrelay%.example", 1) then
+			return settled(nil, "not_relay")
+		end
+		relay_url = url
+		relay_source = "file"
+		relay_reach = "relay"
+		return settled({ url = relay_url, source = relay_source })
+	end,
 	["settings.engine"] = function(arg: any)
 		local m = arg.method
+		-- The name this device goes by: the relay keeps it, so the group's
+		-- other devices see it.
+		if m == "PairingSetName" then
+			local r = change(nil)
+			if r.error then
+				return r
+			end
+			local name = tostring(arg.params.name or "")
+			log(`settings.engine:PairingSetName:{name}`)
+			engine.PairingStatus = table.clone(engine.PairingStatus)
+			engine.PairingStatus.name = name
+			return settled({ name = name })
+		end
 		if string.sub(m, 1, 3) == "Set" then
 			local r = change(nil)
 			if r.error then

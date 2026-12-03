@@ -257,6 +257,8 @@ pub mod methods {
     pub const PAIRING_REJECT: &str = "PairingReject";
     /// Devices in this group: `{}` → `{peers: [...]}`.
     pub const PAIRING_PEERS: &str = "PairingPeers";
+    /// Name this device: `{name}` → `{name}`.
+    pub const PAIRING_SET_NAME: &str = "PairingSetName";
     /// Remove a device and re-key the rest: `{deviceId}`.
     pub const PAIRING_REVOKE: &str = "PairingRevoke";
     /// Leave the group on this device (the identity stays).
@@ -694,6 +696,7 @@ pub fn local_only(method: &str) -> bool {
             | methods::PAIRING_APPROVE
             | methods::PAIRING_REJECT
             | methods::PAIRING_PEERS
+            | methods::PAIRING_SET_NAME
             | methods::PAIRING_REVOKE
             | methods::PAIRING_UNPAIR
             // This device's background engine: whether it outlives its app.

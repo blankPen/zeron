@@ -81,8 +81,10 @@ pub struct Engine {
     rpc: RefCell<Option<Rpc>>,
     /// Its engine's workspace (`local`, `synced`, `development`), once asked.
     scope: RefCell<Option<String>>,
-    /// Whether its session is signed in, as the account last heard.
-    signed_in: Cell<bool>,
+    /// Whether this device is in a group (paired), as the account last heard.
+    /// A device with only its own identity has no group to sync with, so it
+    /// stays on the local workspace.
+    paired: Cell<bool>,
     /// A restart asked of this connection's engine (once each).
     restarting: Cell<bool>,
     listeners: RefCell<Vec<Listener>>,
@@ -162,7 +164,7 @@ impl Engine {
             config,
             rpc: RefCell::default(),
             scope: RefCell::default(),
-            signed_in: Cell::new(false),
+            paired: Cell::new(false),
             restarting: Cell::new(false),
             listeners: RefCell::default(),
             answered: Cell::new(false),
@@ -298,10 +300,10 @@ impl Engine {
         rpc.call(method, params).await
     }
 
-    /// What the account heard of the session: the engine starts again if
-    /// its workspace no longer follows it (see [`manager::needs_restart`]).
-    pub fn session(&self, signed_in: bool) {
-        self.signed_in.set(signed_in);
+    /// What the account heard of the pairing: the engine starts again if its
+    /// workspace no longer follows it (see [`manager::needs_restart`]).
+    pub fn session(&self, paired: bool) {
+        self.paired.set(paired);
         self.follow_session();
     }
 
@@ -323,7 +325,7 @@ impl Engine {
     fn follow_session(&self) {
         let scope = self.scope.borrow().clone();
         let keep_local = self.keeps_chats_local();
-        if self.restarting.get() || !manager::needs_restart(scope.as_deref(), self.signed_in.get(), keep_local) {
+        if self.restarting.get() || !manager::needs_restart(scope.as_deref(), self.paired.get(), keep_local) {
             return;
         }
         let Some(rpc) = self.rpc.borrow().clone() else {

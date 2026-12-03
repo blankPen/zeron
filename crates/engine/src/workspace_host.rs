@@ -1442,6 +1442,56 @@ impl WorkspaceHost {
         Ok(self.mutate(|doc| doc.delete_device(device_id))?)
     }
 
+    /// Move the rows this device hosted under a previous id to its current
+    /// one, and drop the old device row.
+    ///
+    /// Pairing replaced the installation's generated UUID with the device's
+    /// fingerprint (`docs/plans/2026-12-02-device-pairing.md`): the chats,
+    /// sessions and spaces the old id hosted are this device's own, and must
+    /// not stay behind as another device's rows. Returns how many rows moved.
+    pub fn rekey_device_rows(&self, previous: &str, current: &str) -> Result<usize, EngineError> {
+        if previous == current || previous.is_empty() {
+            return Ok(0);
+        }
+        let moved = self.mutate(|doc| {
+            let mut moved = 0;
+            for mut chat in doc.read_chats()? {
+                if chat.device_id == previous {
+                    chat.device_id = current.to_owned();
+                    doc.upsert_chat(&chat)?;
+                    moved += 1;
+                }
+            }
+            for mut session in doc.read_sessions()? {
+                if session.device_id == previous {
+                    session.device_id = current.to_owned();
+                    doc.upsert_session(&session)?;
+                    moved += 1;
+                }
+            }
+            for mut space in doc.read_spaces()? {
+                if space.device_id == previous {
+                    space.device_id = current.to_owned();
+                    doc.upsert_space(&space)?;
+                    moved += 1;
+                }
+            }
+            // The old row was this device's own: drop it, so the device list
+            // shows one device instead of two.
+            let _ = doc.delete_device(previous);
+            Ok::<usize, EngineError>(moved)
+        })?;
+        if moved > 0 {
+            tracing::info!(
+                previous = %previous,
+                current = %current,
+                moved,
+                "re-keyed the rows this device hosted under its previous id"
+            );
+        }
+        Ok(moved)
+    }
+
     // ── git metadata (diff-sync host writes) ────────────────────────────────
 
     /// HEAD-watcher reconciliation: the branch checked out at the chat's cwd.

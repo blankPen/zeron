@@ -98,12 +98,46 @@ struct Env {
 pub struct Endpoint {
     pub name: &'static str,
     pub relay: String,
+    /// Where the address came from: the launch's environment, the file
+    /// Settings keeps, or the default.
+    pub source: Source,
+}
+
+/// Where the relay's address came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// An environment variable named it.
+    Env,
+    /// The file in the engine's data dir named it.
+    File,
+    /// Nothing named it: the default address.
+    Default,
+}
+
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Source::Env => "env",
+            Source::File => "file",
+            Source::Default => "default",
+        }
+    }
+}
+
+/// The dir the relay's address is kept in: the engine's own data dir (a
+/// development build's engine has its own, and so its own address).
+///
+/// Asked of the manager, not of the running engine: the engine's config is
+/// built from this address, so asking the engine for its data dir here would
+/// ask for itself.
+pub fn relay_dir() -> std::path::PathBuf {
+    crate::engine::manager::data_dir_now()
 }
 
 pub fn endpoint() -> Endpoint {
     endpoint_with(
         |key| std::env::var(key).ok().filter(|v: &String| !v.trim().is_empty()),
-        zeron_cli::relay_url_file(&zeron_cli::paths::data_dir()),
+        zeron_cli::relay_url_file(&relay_dir()),
     )
 }
 
@@ -113,13 +147,106 @@ pub fn endpoint() -> Endpoint {
 /// environment), else the base's.
 fn endpoint_with(var: impl Fn(&str) -> Option<String>, file: Option<String>) -> Endpoint {
     let base = base_env(&var);
-    let relay = var("ZERON_RELAY_URL")
+    let from_env = var("ZERON_RELAY_URL")
         .or_else(|| var("ZERON_ZGX_EDGE"))
-        .or_else(|| var("ZERON_EDGE_URL"))
-        .or(file);
+        .or_else(|| var("ZERON_EDGE_URL"));
+    let source = match (&from_env, &file) {
+        (Some(_), _) => Source::Env,
+        (None, Some(_)) => Source::File,
+        (None, None) => Source::Default,
+    };
+    let relay = from_env.or(file);
     Endpoint {
         name: if relay.is_some() { "custom" } else { base.name },
         relay: relay.unwrap_or_else(|| base.relay.into()).trim_end_matches('/').into(),
+        source,
+    }
+}
+
+/// Keep the relay's address in the engine's data dir, where a launch from
+/// Finder finds it: one URL, one line.
+///
+/// The address is checked before it is kept (see [`checked_relay`]).
+pub fn set_relay(url: &str) -> Result<String, String> {
+    write_relay_to(&relay_dir(), url)
+}
+
+/// The address as it would be kept: trimmed of its trailing slash, and
+/// refused unless it is an http(s) URL with a host.
+pub fn checked_relay(url: &str) -> Result<String, String> {
+    let url = url.trim().trim_end_matches('/');
+    let rest = match url.split_once("://") {
+        Some(("http", rest)) | Some(("https", rest)) => rest,
+        _ => return Err("invalid".into()),
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return Err("invalid".into());
+    }
+    Ok(url.to_owned())
+}
+
+/// Keep the relay's address in a dir: checked, then written.
+fn write_relay_to(dir: &std::path::Path, url: &str) -> Result<String, String> {
+    let url = checked_relay(url)?;
+    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(zeron_cli::RELAY_FILE), format!("{url}\n"))
+        .map_err(|error| error.to_string())?;
+    Ok(url)
+}
+
+/// What an address answers: whether a relay is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// A relay answered its health check.
+    Relay,
+    /// Something answered, but not a relay's health check.
+    NoRelay,
+    /// Nothing answered.
+    Offline,
+}
+
+impl Reach {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reach::Relay => "relay",
+            Reach::NoRelay => "no_relay",
+            Reach::Offline => "offline",
+        }
+    }
+}
+
+/// How long the health check waits: a relay on a slow link, not a dead one's
+/// quarter of a minute.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Whether a relay is at `url`: its own `/health` (relay/src/index.ts)
+/// answers `{"ok":true,"service":"zeron-relay"}`.
+pub async fn probe(url: &str) -> Reach {
+    let health = format!("{}/health", url.trim_end_matches('/'));
+    let answer = off_thread(move || probe_get(&health)).await.unwrap_or(Http::Offline);
+    reach_of(&answer)
+}
+
+/// What an answer to `/health` says about the address.
+fn reach_of(answer: &Http) -> Reach {
+    match answer {
+        Http::Ok(json) if json["ok"] == Json::Bool(true) && json["service"] == Json::from("zeron-relay") => Reach::Relay,
+        Http::Ok(_) | Http::Status(..) => Reach::NoRelay,
+        Http::Offline => Reach::Offline,
+    }
+}
+
+/// One health check, blocking: for a worker thread.
+fn probe_get(url: &str) -> Http {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(PROBE_TIMEOUT)
+        .user_agent("zeron-zgx")
+        .build();
+    match agent.request("GET", url).set("accept", "application/json").call() {
+        Ok(res) => Http::Ok(res.into_json().unwrap_or(Json::Null)),
+        Err(ureq::Error::Status(status, res)) => Http::Status(status, res.into_json().unwrap_or(Json::Null)),
+        Err(ureq::Error::Transport(_)) => Http::Offline,
     }
 }
 
@@ -143,7 +270,39 @@ pub fn production() -> Endpoint {
     Endpoint {
         name: PRODUCTION.name,
         relay: PRODUCTION.relay.into(),
+        source: Source::Default,
     }
+}
+
+/// The relay the launch's environment names, if any: it wins over the file
+/// Settings keeps, so the app and the engine both follow it.
+fn env_relay() -> Option<String> {
+    let var = |key: &str| std::env::var(key).ok().filter(|v: &String| !v.trim().is_empty());
+    var("ZERON_RELAY_URL")
+        .or_else(|| var("ZERON_ZGX_EDGE"))
+        .or_else(|| var("ZERON_EDGE_URL"))
+        .map(|v| v.trim().trim_end_matches('/').to_owned())
+}
+
+/// The address the app follows: the environment's, if it names one, else the
+/// one Settings kept.
+fn chosen_relay(env: Option<String>, url: &str) -> (String, Source) {
+    match env {
+        Some(relay) => (relay, Source::Env),
+        None => (url.trim().trim_end_matches('/').to_owned(), Source::File),
+    }
+}
+
+/// The relay's address as Settings changed it: this app's own calls follow
+/// it from now on (the engine is started again with it).
+pub fn use_relay(url: &str) {
+    let (relay, source) = chosen_relay(env_relay(), url);
+    AUTH.with(|a| {
+        let mut endpoint = a.endpoint.borrow_mut();
+        endpoint.relay = relay;
+        endpoint.name = "custom";
+        endpoint.source = source;
+    });
 }
 
 #[cfg(test)]
@@ -181,6 +340,53 @@ mod endpoint_tests {
         // The environment wins over the file.
         let at = endpoint_with(relay_vars, Some("https://from-file.example".into()));
         assert_eq!(at.relay, "https://relay.example");
+    }
+
+    #[test]
+    fn a_health_check_says_whether_a_relay_answers() {
+        assert_eq!(reach_of(&Http::Ok(json!({ "ok": true, "service": "zeron-relay" }))), Reach::Relay);
+        // Something answers, but it isn't this relay.
+        assert_eq!(reach_of(&Http::Ok(json!({ "ok": true, "service": "something-else" }))), Reach::NoRelay);
+        assert_eq!(reach_of(&Http::Ok(json!({ "ok": false, "service": "zeron-relay" }))), Reach::NoRelay);
+        assert_eq!(reach_of(&Http::Ok(Json::Null)), Reach::NoRelay);
+        assert_eq!(reach_of(&Http::Status(404, Json::Null)), Reach::NoRelay);
+        // Nothing answers.
+        assert_eq!(reach_of(&Http::Offline), Reach::Offline);
+    }
+
+    #[test]
+    fn the_environment_wins_over_the_kept_address() {
+        assert_eq!(
+            chosen_relay(Some("https://from-env.example".into()), "https://from-file.example"),
+            ("https://from-env.example".into(), Source::Env)
+        );
+        assert_eq!(
+            chosen_relay(None, "  https://from-file.example/  "),
+            ("https://from-file.example".into(), Source::File)
+        );
+    }
+
+    #[test]
+    fn the_endpoint_says_where_the_address_came_from() {
+        assert_eq!(endpoint_with(|_| None, None).source, Source::Default);
+        assert_eq!(endpoint_with(|_| None, Some("https://relay.example".into())).source, Source::File);
+        assert_eq!(endpoint_with(relay_vars, None).source, Source::Env);
+        // The environment wins, and is said as such.
+        assert_eq!(endpoint_with(relay_vars, Some("https://from-file.example".into())).source, Source::Env);
+    }
+
+    #[test]
+    fn a_kept_address_is_checked_before_it_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(zeron_cli::RELAY_FILE);
+        // A valid address: kept, trimmed of its trailing slash.
+        let kept = write_relay_to(dir.path(), "  https://relay.example/  ").unwrap();
+        assert_eq!(kept, "https://relay.example");
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "https://relay.example");
+        // Anything that is not an http(s) URL with a host: refused.
+        for bad in ["", "relay.example", "ftp://relay.example", "https://", "https:// two"] {
+            assert!(write_relay_to(dir.path(), bad).is_err(), "{bad} should be refused");
+        }
     }
 
     #[test]
@@ -240,7 +446,9 @@ struct Access {
 }
 
 struct Auth {
-    endpoint: Endpoint,
+    /// Where the relay is: changed by Settings, so the app's own calls
+    /// follow the address the user kept.
+    endpoint: RefCell<Endpoint>,
     accounts: RefCell<Vec<Shared>>,
     session: RefCell<Session>,
     /// A sign-in waiting on the browser.
@@ -471,7 +679,7 @@ impl Auth {
             endpoint.name, endpoint.relay
         );
         Self {
-            endpoint,
+            endpoint: RefCell::new(endpoint),
             accounts: RefCell::default(),
             session: RefCell::new(Session::Unknown),
             waiting: Cell::new(false),
@@ -507,7 +715,7 @@ impl Auth {
             ("state", Value::from(state)),
             ("user", user),
             ("failure", self.failure.get().map_or(Value::Nil, Value::from)),
-            ("env", Value::from(self.endpoint.name)),
+            ("env", Value::from(self.endpoint.borrow().name)),
             // Pairing identity (`docs/plans/2026-12-02-device-pairing.md`):
             // scripts show the pairing way in instead of the browser when the
             // engine runs one.
@@ -525,7 +733,8 @@ impl Auth {
     /// engine's, not this app's, and asking it over IPC costs a round trip
     /// before the engine may be up.
     fn pairing_mode(&self) -> bool {
-        engine::manager::Config::from_env(&self.endpoint.relay)
+        let relay = self.endpoint.borrow().relay.clone();
+        engine::manager::Config::from_env(&relay)
         .is_ok_and(|config| config.data_dir.join("device.json").is_file())
     }
 
@@ -572,6 +781,9 @@ impl Auth {
             crate::errors::set_bearer(None);
         }
         let now_signed_in = matches!(session, Session::SignedIn { .. });
+        // A group is what the engine syncs through: a device that only has
+        // its own identity (not yet paired) stays on the local workspace.
+        let now_paired = matches!(session, Session::SignedIn { org: Some(_), .. });
         *self.session.borrow_mut() = session;
         // Signed in: what waited for it asks again (`after_setup`).
         if now_signed_in {
@@ -586,7 +798,7 @@ impl Auth {
             eprintln!("zeron-zgx: account: the session ended");
             self.failure.set(Some("expired"));
         }
-        engine::get().session(now_signed_in);
+        engine::get().session(now_paired);
         if changed {
             crate::errors::record_breadcrumb("auth", if now_signed_in { "signed_in" } else { "signed_out" });
             self.publish();
@@ -755,7 +967,7 @@ impl Auth {
         path: String,
         body: Option<Json>,
     ) -> Result<(u16, Json), Outcome> {
-        let url = format!("{}{path}", self.endpoint.relay);
+        let url = format!("{}{path}", self.endpoint.borrow().relay);
         for attempt in 0..2 {
             let bearer = self.bearer().await?;
             let (url, body) = (url.clone(), body.clone());
@@ -783,7 +995,7 @@ impl Auth {
         bytes: Vec<u8>,
         content_type: &'static str,
     ) -> Result<(u16, Json), Outcome> {
-        let url = format!("{}{path}", self.endpoint.relay);
+        let url = format!("{}{path}", self.endpoint.borrow().relay);
         let bytes = std::sync::Arc::new(bytes);
         for attempt in 0..2 {
             let bearer = self.bearer().await?;

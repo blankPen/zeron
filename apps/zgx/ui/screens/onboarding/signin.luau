@@ -282,6 +282,30 @@ local function pairing_screen(p: Props): Node
 				end, ui.column {
 					w_full = true,
 					gap = "$space.2",
+					-- The picture to scan: a pairing code is far too long to
+					-- read out or to type.
+					ui.div {
+						w_full = true,
+						items = "center",
+						justify = "center",
+						ui.svg {
+							src = function(): string
+								local svg = (code:get() or {}).qrSvg or ""
+								return if svg ~= "" then "code:" .. svg else ""
+							end,
+							w = 200,
+							h = 200,
+							shrink = 0,
+							label = ui.t("onboarding.pairing.qr_label"),
+						},
+					},
+					ui.text {
+						ui.t("onboarding.pairing.qr_hint"),
+						text_size = "$font.size.sm",
+						line_height = "$font.line.sm",
+						color = "$text.secondary",
+						wrap = true,
+					},
 					ui.row {
 						w_full = true,
 						items = "center",

@@ -117,6 +117,9 @@ export type PairingCodeView = {
 	codeId: string,
 	groupId: string,
 	expiresAt: number,
+	-- The code as a picture to scan (an SVG document): a pairing code is far
+	-- too long to read out, and the words are still there to copy.
+	qrSvg: string,
 }
 export type PairingClaim = {
 	claimId: string,

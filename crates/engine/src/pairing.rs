@@ -29,6 +29,13 @@ use crate::EngineError;
 /// group id and the group key — key material, hence the permissions.
 pub const PAIRING_FILE: &str = "pairing.json";
 
+/// The file this device's own name is kept in, next to its identity: the
+/// name the relay and the other devices see.
+const NAME_FILE: &str = "device-name";
+
+/// How long a device's name may be.
+const NAME_LEN: usize = 64;
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -59,6 +66,9 @@ pub struct PairingCodeView {
     /// The group the code proposes.
     pub group_id: String,
     pub expires_at: i64,
+    /// The code as a picture to scan (an SVG document): a pairing code is far
+    /// too long to read out, and the words are still there to copy.
+    pub qr_svg: String,
 }
 
 /// A claim this device presented to another device's code.
@@ -128,7 +138,9 @@ struct PairingFile {
 pub struct Pairing {
     device: DeviceIdentity,
     relay_url: String,
-    name: String,
+    /// The name other devices see: the one the user set, else this
+    /// machine's name.
+    name: Mutex<String>,
     path: PathBuf,
     state: Mutex<PairingFile>,
     /// The group a legacy account tree was moved to
@@ -186,7 +198,8 @@ impl zeron_sync::cipher::GroupKeySource for PairingKeySource {
 impl Pairing {
     /// Load this device's identity and group from `data_dir`, creating the
     /// identity on first run (mode 0600).
-    pub fn load(data_dir: &Path, relay_url: &str) -> Result<Self, PairingError> {        let device = DeviceIdentity::load_or_create(data_dir)?;
+    pub fn load(data_dir: &Path, relay_url: &str) -> Result<Self, PairingError> {
+        let device = DeviceIdentity::load_or_create(data_dir)?;
         let path = data_dir.join(PAIRING_FILE);
         let state = read_state(&path)?;
         // Migration (`docs/plans/2026-12-02-device-pairing.md`): an
@@ -206,7 +219,7 @@ impl Pairing {
         Ok(Self {
             device,
             relay_url: relay_url.trim_end_matches('/').to_owned(),
-            name: device_name(),
+            name: Mutex::new(kept_name(data_dir)),
             path,
             state: Mutex::new(state),
             legacy_group,
@@ -229,8 +242,39 @@ impl Pairing {
         self.device.device_id()
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
+    pub fn name(&self) -> String {
+        lock(&self.name).clone()
+    }
+
+    /// The name this device goes by, as the user set it: kept in the data
+    /// dir (`device-name`), so it outlives the app, and pushed to the relay,
+    /// which is where the group's other devices read it from.
+    pub async fn set_name(&self, name: &str) -> Result<String, PairingError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(PairingError::Rejected("a device needs a name".into()));
+        }
+        if name.len() > NAME_LEN {
+            return Err(PairingError::Rejected(format!(
+                "a device's name is at most {NAME_LEN} characters"
+            )));
+        }
+        if name.chars().any(char::is_control) {
+            return Err(PairingError::Rejected(
+                "a device's name cannot hold control characters".into(),
+            ));
+        }
+        // The relay keeps the name it shows for a device: a rename that stops
+        // here would leave the group's other devices with the old one.
+        if self.group_id().is_some() {
+            zeron_client::pairing::set_name(&self.relay_url, &self.device, name).await?;
+        }
+        let path = self.path.with_file_name(NAME_FILE);
+        std::fs::write(&path, format!("{name}\n"))
+            .map_err(|error| PairingError::Rejected(format!("could not keep the name: {error}")))?;
+        set_private(&path);
+        *lock(&self.name) = name.to_owned();
+        Ok(name.to_owned())
     }
 
     pub fn relay_url(&self) -> &str {
@@ -256,7 +300,7 @@ impl Pairing {
             device_id: self.device_id().to_owned(),
             paired: state.group_id.is_some(),
             group_id: state.group_id.clone(),
-            name: self.name.clone(),
+            name: self.name(),
             relay_url: self.relay_url.clone(),
         }
     }
@@ -288,6 +332,7 @@ impl Pairing {
             code_id: code.code_id(),
             group_id: code.group_id_hex(),
             expires_at: code.expires_at,
+            qr_svg: code.qr_svg(),
         })
     }
 
@@ -314,7 +359,7 @@ impl Pairing {
             &code,
             &self.device,
             wrapped.as_ref(),
-            Some(&self.name),
+            Some(&self.name()),
         )
         .await?;
         Ok(ClaimView {
@@ -327,7 +372,11 @@ impl Pairing {
     /// Claims waiting on this device's approval.
     pub async fn pending(&self) -> Result<Vec<PendingView>, PairingError> {
         let claims: Vec<PendingClaim> =
-            zeron_client::pairing::pending(&self.relay_url, &self.device).await?;
+            match zeron_client::pairing::pending(&self.relay_url, &self.device).await {
+                Ok(claims) => claims,
+                Err(error) if relay_forgets(&error) => return Ok(Vec::new()),
+                Err(error) => return Err(error),
+            };
         Ok(claims
             .into_iter()
             .map(|claim| PendingView {
@@ -359,9 +408,14 @@ impl Pairing {
                 .and_then(|claim| claim.group_id)
                 .unwrap_or_else(random_group_id),
         };
-        let approval =
-            zeron_client::pairing::approve(&self.relay_url, &self.device, claim_id, &requested)
-                .await?;
+        let approval = zeron_client::pairing::approve(
+            &self.relay_url,
+            &self.device,
+            claim_id,
+            &requested,
+            Some(&self.name()),
+        )
+        .await?;
         let key = GroupKey::random();
         self.adopt(&approval.group_id, &key)?;
         let delivered = self.deliver(&approval.group_id, &key, &approval.members).await?;
@@ -387,7 +441,11 @@ impl Pairing {
 
     /// Every device sharing a group with this one.
     pub async fn peers(&self) -> Result<Vec<PeerView>, PairingError> {
-        let view = zeron_client::pairing::peers(&self.relay_url, &self.device).await?;
+        let view = match zeron_client::pairing::peers(&self.relay_url, &self.device).await {
+            Ok(view) => view,
+            Err(error) if relay_forgets(&error) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
         Ok(view
             .peers
             .into_iter()
@@ -426,14 +484,23 @@ impl Pairing {
         if self.group_id().is_some() && self.group_key().is_some() {
             return Ok(self.status());
         }
-        for delivery in zeron_client::pairing::fetch_keys(&self.relay_url, &self.device).await? {
+        let deliveries = match zeron_client::pairing::fetch_keys(&self.relay_url, &self.device).await {
+            Ok(deliveries) => deliveries,
+            Err(error) if relay_forgets(&error) => return Ok(self.status()),
+            Err(error) => return Err(error),
+        };
+        for delivery in deliveries {
             if let Some(key) = self.unwrap_delivery(&delivery) {
                 self.adopt(&delivery.group_id, &key)?;
                 return Ok(self.status());
             }
         }
         if self.group_id().is_none() {
-            let view = zeron_client::pairing::peers(&self.relay_url, &self.device).await?;
+            let view = match zeron_client::pairing::peers(&self.relay_url, &self.device).await {
+                Ok(view) => view,
+                Err(error) if relay_forgets(&error) => return Ok(self.status()),
+                Err(error) => return Err(error),
+            };
             if let Some(group) = view.groups.first() {
                 let mut state = lock(&self.state);
                 state.group_id = Some(group.clone());
@@ -563,6 +630,19 @@ fn random_group_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
+/// The relay does not know this device yet.
+///
+/// A device reaches the relay's tables through a pairing exchange (the claim
+/// publishes both sides' keys), so a device that has not paired yet is
+/// unknown to the relay. That is not a failure: the device answers from what
+/// it knows locally — nothing — instead of refusing to say so.
+fn relay_forgets(error: &PairingError) -> bool {
+    matches!(
+        error,
+        PairingError::Relay { status: 401, body } if body.contains("unknown device")
+    )
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -596,6 +676,25 @@ fn hex_digit(byte: u8) -> Result<u8, PairingError> {
         b'a'..=b'f' => Ok(byte - b'a' + 10),
         b'A'..=b'F' => Ok(byte - b'A' + 10),
         _ => Err(PairingError::Malformed("hex digit".into())),
+    }
+}
+
+/// The name this device goes by: the one the user set (kept in the data
+/// dir), else this machine's name.
+fn kept_name(data_dir: &std::path::Path) -> String {
+    std::fs::read_to_string(data_dir.join(NAME_FILE))
+        .ok()
+        .map(|raw| raw.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(device_name)
+}
+
+/// A file only this user reads.
+fn set_private(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
 }
 
@@ -932,5 +1031,27 @@ mod tests {
         assert!(pairing.group_key().is_none());
         let reloaded = Pairing::load(dir.path(), "http://127.0.0.1:1").unwrap();
         assert_eq!(reloaded.device_id(), device, "the key pair is the identity");
+    }
+
+    /// A device the relay has never seen (it reaches the relay's tables
+    /// through a pairing exchange) must still answer: it says what it knows
+    /// locally — nothing — instead of failing, or Settings hides the pairing
+    /// section and the device can never start pairing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_the_relay_does_not_know_answers_from_its_own_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let unknown = r#"{"error":"unknown device"}"#.to_owned();
+        let (relay, _recorded) = mock_relay(vec![
+            ("/pair/keys".into(), 401, unknown.clone()),
+            ("/pair/peers".into(), 401, unknown.clone()),
+            ("/pair/pending".into(), 401, unknown),
+        ])
+        .await;
+        let pairing = pairing(dir.path(), &relay, 1_700_000_000);
+        let status = pairing.sync().await.unwrap();
+        assert!(!status.paired);
+        assert!(status.group_id.is_none());
+        assert!(pairing.pending().await.unwrap().is_empty());
+        assert!(pairing.peers().await.unwrap().is_empty());
     }
 }

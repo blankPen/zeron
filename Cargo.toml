@@ -129,6 +129,9 @@ ed25519-dalek = { version = "2", features = ["rand_core"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 aes-gcm = "0.10"
 hkdf = "0.12"
+# A pairing code as a picture to scan (the SVG renderer only: no image
+# codecs, no fonts).
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 zeroize = "1"
 zip = { version = "7.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }

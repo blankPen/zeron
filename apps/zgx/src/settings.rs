@@ -51,7 +51,7 @@ use serde_json::{Value as Json, json};
 use zgx_desktop::WindowContext;
 use zgx_script::{ScriptHost, Value};
 
-use crate::auth::{edge, edge_bytes, text};
+use crate::auth::{self, edge, edge_bytes, text};
 use crate::engine;
 use crate::plugins::{json_value, value_json};
 
@@ -92,6 +92,8 @@ const ENGINE_METHODS: &[&str] = &[
     "PairingPeers",
     "PairingRevoke",
     "PairingUnpair",
+    // The name this device goes by, as the group's other devices see it.
+    "PairingSetName",
 ];
 
 pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
@@ -262,6 +264,43 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
         }
     });
     crate::quit_prompt::install(host);
+    // The relay's address (Settings → Devices): where this installation
+    // syncs through. Kept in the engine's data dir, so a launch from Finder
+    // finds it and a development build keeps its own — and asked whether a
+    // relay answers there, so the page can say so.
+    host.async_action("settings.relay.get", |_args| async move {
+        let endpoint = auth::endpoint();
+        let reach = auth::probe(&endpoint.relay).await;
+        Ok(Value::record([
+            ("url", Value::from(endpoint.relay.as_str())),
+            ("source", Value::from(endpoint.source.as_str())),
+            ("reach", Value::from(reach.as_str())),
+        ]))
+    });
+    host.async_action("settings.relay.set", |args| {
+        let url = args.field("url").map(text).unwrap_or_default();
+        async move {
+            let url = auth::checked_relay(&url)?;
+            // Only a relay is kept: an address that answers nothing, or
+            // something that isn't this relay, would point the app at
+            // nothing.
+            match auth::probe(&url).await {
+                auth::Reach::Relay => {}
+                auth::Reach::Offline => return Err("unreachable".into()),
+                auth::Reach::NoRelay => return Err("not_relay".into()),
+            }
+            let url = auth::set_relay(&url)?;
+            // This app's own calls follow the new address, and the engine is
+            // started again so it syncs through it too.
+            auth::use_relay(&url);
+            let _ = engine::get().stop().await;
+            let endpoint = auth::endpoint();
+            Ok(Value::record([
+                ("url", Value::from(endpoint.relay.as_str())),
+                ("source", Value::from(endpoint.source.as_str())),
+            ]))
+        }
+    });
     host.async_action("settings.engine", |args| {
         let method = args.field("method").map(text).unwrap_or_default();
         let params = args.field("params").map(value_json).unwrap_or(json!({}));
