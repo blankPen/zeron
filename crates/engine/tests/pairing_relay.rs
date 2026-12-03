@@ -361,6 +361,8 @@ async fn a_paired_device_receives_anothers_session_through_the_relay() {
             resume: None,
             env: Default::default(),
             extra_mcp: Vec::new(),
+            system_instructions: None,
+            disable_native_subagents: false,
         },
     };
     a_rpc
