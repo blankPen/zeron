@@ -2883,6 +2883,8 @@
       "edit_conflict": "队列中的消息已更改：你的编辑未保存",
       "edit_not_saved": "你的编辑未保存",
       "didnt_send": "消息未发送",
+      "attachment_too_large": "附件超过 24 MB，没有发送",
+      "attachment_unreadable": "附件读取失败：文件可能已被清理，请重新添加",
       "didnt_remove": "无法移除这条消息",
       "btw_needs_prompt": "在 /btw 或 /side 之后输入你的问题。",
       "btw_needs_chat": "先打开一个对话，才能使用 /btw。",

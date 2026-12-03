@@ -2883,6 +2883,8 @@
       "edit_conflict": "The queued message changed meanwhile: your edit wasn't saved",
       "edit_not_saved": "Your edit wasn't saved",
       "didnt_send": "Your message didn't send",
+      "attachment_too_large": "An attachment is over 24 MB, so nothing was sent",
+      "attachment_unreadable": "An attachment couldn't be read (the file may be gone): add it again",
       "didnt_remove": "Couldn't remove that message",
       "btw_needs_prompt": "Type a question after /btw or /side.",
       "btw_needs_chat": "Open a conversation before using /btw.",

@@ -3092,7 +3092,7 @@ impl View {
         // (Each file here, by what it was sent as: an Appshot's context names
         // its picture by the path the agent has.)
         let mut sent_as: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        for a in req.field("attachments").map(Value::list).unwrap_or_default() {
+        for a in req.field("attachments").map(Value::items).unwrap_or_default() {
             let path = a.field("path").map(text).unwrap_or_default();
             let name = a.field("name").map(text).unwrap_or_else(|| path.clone());
             if path.is_empty() {
@@ -3910,20 +3910,23 @@ async fn upload_as(
     target: Option<&str>,
 ) -> Result<String, Outcome> {
     // Read and encoded off the window's thread, and no larger than the cap.
+    // (A file that can't be read says so of itself, `unreadable`, not
+    // `failed` as the engine's own refusals do: the composer tells the
+    // person their file is gone, rather than that the message didn't go.)
     let owned = path.to_owned();
     let encoded = off_thread(move || -> Result<String, Outcome> {
-        let meta = std::fs::metadata(&owned).map_err(|_| "failed")?;
+        let meta = std::fs::metadata(&owned).map_err(|_| "unreadable")?;
         if !meta.is_file() {
-            return Err("failed");
+            return Err("unreadable");
         }
         if meta.len() > MAX_ATTACHMENT_BYTES {
             return Err("too_large");
         }
-        let bytes = std::fs::read(&owned).map_err(|_| "failed")?;
+        let bytes = std::fs::read(&owned).map_err(|_| "unreadable")?;
         Ok(base64(&bytes))
     })
     .await
-    .ok_or("failed")??;
+    .ok_or("unreadable")??;
     let routed = |mut p: Json| {
         if let Some(t) = target {
             p["targetDeviceId"] = json!(t);
@@ -4097,7 +4100,7 @@ fn split_attachments(prompt: &str) -> (String, Vec<String>) {
 /// The paths a request's attachments have on this device.
 fn local_paths(req: &Value) -> Vec<String> {
     req.field("attachments")
-        .map(Value::list)
+        .map(Value::items)
         .unwrap_or_default()
         .iter()
         .filter_map(|a| a.field("path").map(text))

@@ -550,6 +550,21 @@ stub.paste_image = function()
 	note("paste_image")
 	return settled(if CLIPBOARD_IMAGE:peek() then "assets/favicons/zgx.png" else nil)
 end
+-- The clipboard's files, each copied into this app's own folder (the host's
+-- answer, src/pasted.rs): the copies, as { path, name } — a file that can't
+-- be copied keeps its own. Noted, with the names it was given.
+local PASTED = "assets/pasted"
+stub.paste_files = function(files: { any })
+	local names: { string } = {}
+	local copies: { any } = {}
+	for _, f in files do
+		local name = f.name or "file"
+		table.insert(names, name)
+		table.insert(copies, { path = `{PASTED}/{name}`, name = name })
+	end
+	note(`paste_files:{table.concat(names, ",")}`)
+	return settled(copies)
+end
 ui.command {
 	id = "clipboard_empty",
 	title = "The clipboard holds no picture",
@@ -1595,6 +1610,32 @@ ui.command {
 			{ name = "spin.gif", path = "assets/spin.gif" },
 			{ name = "photo.heic", path = "assets/photo.heic" },
 			{ name = "zgx.png", path = "assets/favicons/zgx.png" },
+		})
+	end,
+}
+-- Pictures picked from outside (the composer's "Attach"): three PNGs at
+-- once, as a person picking them in the file dialog does.
+ui.command {
+	id = "pick_pictures",
+	title = "Pick three pictures",
+	run = function()
+		require("@app/screens/chat/shared").attach_files({
+			{ name = "circles.png", path = "assets/pictures/circles.png" },
+			{ name = "tiny.png", path = "assets/pictures/tiny.png" },
+			{ name = "wide.png", path = "assets/pictures/wide.png" },
+		})
+	end,
+}
+-- The same three pictures, dropped from outside (each with its inline
+-- mention chip in the draft).
+ui.command {
+	id = "drop_three_pictures",
+	title = "Drop three pictures",
+	run = function()
+		require("@app/screens/chat/shared").drop_files({
+			{ name = "circles.png", path = "assets/pictures/circles.png" },
+			{ name = "tiny.png", path = "assets/pictures/tiny.png" },
+			{ name = "wide.png", path = "assets/pictures/wide.png" },
 		})
 	end,
 }

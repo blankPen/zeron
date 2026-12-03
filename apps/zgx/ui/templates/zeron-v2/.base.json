@@ -1,8 +1,8 @@
 {
   "ds/sidebar.luau": "b6380e0600cf14cb",
   "ds/tokens.luau": "79616a96eb33eac1",
-  "screens/chat/composer.luau": "f7b9b5c467bcda82",
-  "screens/chat/lane_tab.luau": "9acefdd2129a3d72",
+  "screens/chat/composer.luau": "03d09668e28d6e4f",
+  "screens/chat/lane_tab.luau": "e8cf3a9c4506187a",
   "screens/panel/init.luau": "a0df0db6e977845f",
   "screens/shell/init.luau": "a537b2952cca2cfb",
   "screens/shell/page.luau": "c60a2e8010d8068e",
