@@ -1,12 +1,13 @@
-//! `zeron login` / `zeron logout` / `zeron status` — the standalone auth surface.
+//! `zeron login` / `zeron logout` / `zeron status` — the standalone identity
+//! surface.
 //!
-//! Sign-in used to live only inside `zeron headless`, coupling authentication to
-//! the long-running daemon. These commands work on the persisted session
-//! (`{data_dir}/session.json`) and exit, so a service-managed `zeron headless`
-//! only ever *loads* credentials. While an engine is running it owns the session
-//! (WorkOS refresh tokens are single-use and rotate on every refresh), so login
-//! and logout take the same data-dir lock the engine holds and refuse politely
-//! when it is busy.
+//! There are no accounts any more (`docs/plans/2026-12-02-device-pairing.md`):
+//! a device's identity is its own key, and `zeron login` **pairs** it with a
+//! device you already use. These commands work on the pairing state
+//! (`{data_dir}/pairing.json`) and exit, so a service-managed `zeron headless`
+//! only ever loads it. While an engine is running it owns that state, so
+//! login and logout take the same data-dir lock the engine holds and refuse
+//! politely when it is busy.
 
 use std::io::IsTerminal;
 
@@ -24,20 +25,12 @@ fn account_status(scope: WorkspaceScope, auth: &AuthState) -> AccountStatus {
         WorkspaceScope::Local => match auth {
             AuthState::SignedOut => AccountStatus {
                 mode: "local only",
-                auth: "signed out (optional in local-only mode)".into(),
-                healthy: true,
-            },
-            AuthState::NeedsOrganization { user } => AccountStatus {
-                mode: "local only",
-                auth: format!(
-                    "signed in as {}; finish workspace setup to enable sync",
-                    user.email
-                ),
+                auth: "not paired (single-device installation)".into(),
                 healthy: true,
             },
             AuthState::SignedIn { user, .. } => AccountStatus {
                 mode: "local only",
-                auth: format!("signed in as {}; sync is ready after restart", user.email),
+                auth: format!("{} is this device; no group yet", user.id),
                 healthy: true,
             },
         },
@@ -48,116 +41,104 @@ fn account_status(scope: WorkspaceScope, auth: &AuthState) -> AccountStatus {
         },
         WorkspaceScope::Synced => match auth {
             AuthState::SignedIn { user, org_id } => AccountStatus {
-                mode: "synced",
+                mode: "paired",
                 auth: format!(
-                    "signed in as {}{}",
-                    user.email,
+                    "device {}{}",
+                    user.id,
                     org_id
                         .as_ref()
-                        .map(|org| format!(" (workspace {org})"))
+                        .map(|group| format!(" (group {group})"))
                         .unwrap_or_default()
                 ),
                 healthy: true,
             },
-            AuthState::NeedsOrganization { user } => AccountStatus {
-                mode: "synced",
-                auth: format!(
-                    "signed in as {} but no workspace selected — run `zeron login`",
-                    user.email
-                ),
-                healthy: false,
-            },
             AuthState::SignedOut => AccountStatus {
-                mode: "synced",
-                auth: "saved session is no longer valid — run `zeron login`".into(),
+                mode: "paired",
+                auth: "this device's pairing identity could not be loaded".into(),
                 healthy: false,
             },
         },
     }
 }
 
-/// `zeron login`: authenticate via the paste-code flow (and workspace
-/// onboarding), persist `session.json`, and exit.
+/// `zeron login`: pair this device with one you already use — the other device
+/// shows a code, this one enters it — and wait for the approval.
 pub async fn login(config: EngineConfig) -> anyhow::Result<()> {
     std::fs::create_dir_all(&config.data_dir)?;
-    let _lock = engine_lock(&config, "sign in")?;
+    let _lock = engine_lock(&config, "pair")?;
     let auth = Engine::build_auth(&config).await;
-    if !auth.workos_enabled() {
-        println!("Auth is in dev mode (no WorkOS client id) — there is nothing to sign in to.");
+    if !auth.pairing_enabled() {
+        println!("This build runs the dev identity (ZERON_PAIRING=0) — there is nothing to pair.");
         return Ok(());
     }
-    if let AuthState::SignedIn { user, org_id } = auth.state() {
-        println!(
-            "Already signed in as {}{}.",
-            user.email,
-            org_id
-                .map(|org| format!(" (workspace {org})"))
-                .unwrap_or_default()
-        );
-        println!("Run `zeron logout` first to switch accounts.");
-        println!("The next engine start will use the synced workspace.");
+    if let Some(group) = auth.state().org_id() {
+        println!("This device is already paired (group {group}).");
+        println!("Run `zeron logout` first to leave the group and pair again.");
         return Ok(());
     }
     if !std::io::stdin().is_terminal() {
         anyhow::bail!("zeron login needs an interactive terminal");
     }
-    zeron_engine::terminal_sign_in(&auth).await?;
-    match auth.state() {
-        AuthState::SignedIn { user, org_id } => {
-            println!(
-                "\nSigned in as {}{}.",
-                user.email,
-                org_id
-                    .map(|org| format!(" (workspace {org})"))
-                    .unwrap_or_default()
-            );
-            println!(
-                "Sync is ready. Start or restart Zeron to open the synced workspace; existing local sessions will stay local."
-            );
-        }
-        // terminal_sign_in only returns Ok once signed in; keep an honest fallback.
-        _ => println!("Sign-in did not complete."),
+    let device = auth
+        .state()
+        .user()
+        .map(|user| user.id.clone())
+        .unwrap_or_else(|| "<unknown>".into());
+    println!("Pairing this device ({device}).");
+    println!("On a device you already use, open Settings → Devices and show its pairing code.");
+    println!("Then paste it here and press enter:");
+    let mut code = String::new();
+    std::io::stdin().read_line(&mut code)?;
+    let code = code.trim();
+    if code.is_empty() {
+        anyhow::bail!("no pairing code entered");
     }
-    Ok(())
+    auth.pairing_claim(code)
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    println!("Waiting for the other device to approve…");
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10 * 60);
+    loop {
+        match auth.pairing_status().await {
+            Ok(status) if status.paired => {
+                println!(
+                    "\nPaired (group {}). Sync is ready; start or restart Zeron to open the synced workspace.",
+                    status.group_id.as_deref().unwrap_or("<unknown>")
+                );
+                return Ok(());
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("pairing status: {error}"),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            anyhow::bail!("the other device did not approve in time");
+        }
+        tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+    }
 }
 
-/// `zeron logout`: remove the persisted session.
+/// `zeron logout`: leave the group (the identity and local data stay).
 pub async fn logout(config: EngineConfig) -> anyhow::Result<()> {
     std::fs::create_dir_all(&config.data_dir)?;
-    let _lock = engine_lock(&config, "sign out")?;
+    let _lock = engine_lock(&config, "unpair")?;
     let auth = Engine::build_auth(&config).await;
-    if !auth.workos_enabled() {
-        // Dev mode has no live session, but clear any stale session.json from a
-        // previous WorkOS-mode run so the next real run starts signed out.
+    if !auth.pairing_enabled() {
         auth.sign_out();
-        println!("Auth is in dev mode — cleared any stale saved session.");
-        println!("The next engine start will remain in development mode.");
+        println!("Auth is in dev mode — there is no group to leave.");
         return Ok(());
     }
-    match auth.state() {
-        AuthState::SignedOut => {
-            // Also remove malformed or stale files that could not be loaded.
+    match auth.state().org_id() {
+        Some(group) => {
             auth.sign_out();
-            println!("No valid saved session; cleared any stale session file.");
+            println!("Left group {group}. The next engine start is local-only; pairing again keeps local data.");
         }
-        state => {
-            let email = state
-                .user()
-                .map(|u| u.email.clone())
-                .unwrap_or_else(|| "<unknown>".into());
-            auth.sign_out();
-            println!(
-                "Signed out {email} — removed {}.",
-                config.data_dir.join("session.json").display()
-            );
-        }
+        None => println!("This device is not in a group."),
     }
-    println!("The next engine start will use the local-only workspace.");
     Ok(())
 }
 
 /// `zeron status`: report the fixed scope a new engine would select, optional
-/// auth, and engine liveness. Local-only is a healthy signed-out state.
+/// identity, and engine liveness. Local-only is a healthy state.
 pub async fn status(config: EngineConfig) -> anyhow::Result<()> {
     let auth = Engine::build_auth(&config).await;
     let next_scope = Engine::initial_workspace_scope(&auth);
@@ -166,7 +147,7 @@ pub async fn status(config: EngineConfig) -> anyhow::Result<()> {
         .unwrap_or(next_scope);
     let account = account_status(scope, &auth.state());
     println!("Data dir: {}", config.data_dir.display());
-    println!("Edge:     {}", config.edge_url);
+    println!("Relay:    {}", config.edge_url);
     println!("Mode:     {}", account.mode);
     println!("Auth:     {}", account.auth);
     match InstanceLock::holder(&config.data_dir) {
@@ -207,9 +188,8 @@ async fn live_engine_scope(ipc_port: u16, data_dir: &std::path::Path) -> Option<
 }
 
 /// The same exclusive data-dir lock the engine holds for its lifetime: taken for
-/// the whole login/logout mutation so we never rotate or delete a session out
-/// from under a running engine (whose in-memory copy would fight back — the next
-/// token refresh re-persists it).
+/// the whole login/logout mutation so we never change pairing state out from
+/// under a running engine.
 fn engine_lock(config: &EngineConfig, verb: &str) -> anyhow::Result<InstanceLock> {
     InstanceLock::acquire(&config.data_dir).map_err(|err| {
         anyhow::anyhow!(
@@ -232,7 +212,6 @@ mod tests {
             ipc_port: 0,
             default_harness: HarnessId::Mock,
             org_id: None,
-            workos_client_id: Some("client_test".into()),
         }
     }
 
@@ -240,34 +219,27 @@ mod tests {
     fn signed_out_local_status_is_healthy() {
         let status = account_status(WorkspaceScope::Local, &AuthState::SignedOut);
         assert_eq!(status.mode, "local only");
-        assert_eq!(status.auth, "signed out (optional in local-only mode)");
+        assert_eq!(status.auth, "not paired (single-device installation)");
         assert!(status.healthy);
     }
 
     #[test]
-    fn synced_status_still_requires_a_complete_account() {
+    fn a_paired_device_reports_its_group() {
         let user = AuthUser {
-            id: "user-1".into(),
-            email: "user@example.com".into(),
+            id: "device-1".into(),
+            email: String::new(),
             name: None,
         };
-        assert!(
-            !account_status(
-                WorkspaceScope::Synced,
-                &AuthState::NeedsOrganization { user: user.clone() },
-            )
-            .healthy
+        let status = account_status(
+            WorkspaceScope::Synced,
+            &AuthState::SignedIn {
+                user,
+                org_id: Some("group-1".into()),
+            },
         );
-        assert!(
-            account_status(
-                WorkspaceScope::Synced,
-                &AuthState::SignedIn {
-                    user,
-                    org_id: Some("org-1".into()),
-                },
-            )
-            .healthy
-        );
+        assert_eq!(status.mode, "paired");
+        assert!(status.auth.contains("device-1") && status.auth.contains("group-1"));
+        assert!(status.healthy);
     }
 
     #[cfg(unix)]
@@ -277,7 +249,7 @@ mod tests {
         let config = config(dir.path());
         let _engine = InstanceLock::acquire(dir.path()).unwrap();
 
-        for verb in ["sign in", "sign out"] {
+        for verb in ["pair", "unpair"] {
             let error = engine_lock(&config, verb).unwrap_err().to_string();
             assert!(error.contains("while an engine is running"));
             assert!(error.contains("stop it first"));
@@ -286,12 +258,19 @@ mod tests {
 
     #[tokio::test]
     async fn logout_makes_the_next_engine_start_local() {
+        use zeron_engine::pairing::Pairing;
+
         let dir = tempfile::tempdir().unwrap();
         let config = config(dir.path());
-        let session = dir.path().join("session.json");
+        // The state approval leaves behind: the group and its key (camelCase,
+        // as `Pairing` persists it).
         std::fs::write(
-            &session,
-            r#"{"refreshToken":"refresh-1","user":{"id":"user-1","email":"user@example.com"},"orgId":"org-1"}"#,
+            dir.path().join("pairing.json"),
+            format!(
+                r#"{{"groupId":"{}","groupKey":"{}"}}"#,
+                "aa".repeat(16),
+                "11".repeat(32)
+            ),
         )
         .unwrap();
         let before = Engine::build_auth(&config).await;
@@ -302,11 +281,14 @@ mod tests {
 
         logout(config.clone()).await.unwrap();
 
-        assert!(!session.exists());
         let after = Engine::build_auth(&config).await;
         assert_eq!(
             Engine::initial_workspace_scope(&after),
             WorkspaceScope::Local
+        );
+        assert!(
+            after.pairing().is_some(),
+            "the identity stays after leaving the group"
         );
     }
 }

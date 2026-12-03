@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline check that both Linux installers (the curl one in edge/src/install.sh
+# Offline check that both Linux installers (the curl one in scripts/install.sh
 # and the install.sh scripts/package-linux.sh puts in the tarball) write a
 # launcher entry with absolute paths plus the icon, idempotently, under a
 # throwaway HOME. Nothing touches the network, systemd, or the real home.
@@ -33,9 +33,9 @@ chmod 755 "$WORK/pkg/$PKG/install.sh"
 
 # The two copies of install_desktop_entry must stay identical.
 fn_body() { sed -n '/^install_desktop_entry() {$/,/^}$/p' "$1"; }
-[ -n "$(fn_body "$ROOT/edge/src/install.sh")" ] || fail "install_desktop_entry not found"
-[ "$(fn_body "$ROOT/edge/src/install.sh")" = "$(fn_body "$ROOT/scripts/package-linux.sh")" ] \
-  || fail "install_desktop_entry differs between edge/src/install.sh and scripts/package-linux.sh"
+[ -n "$(fn_body "$ROOT/scripts/install.sh")" ] || fail "install_desktop_entry not found"
+[ "$(fn_body "$ROOT/scripts/install.sh")" = "$(fn_body "$ROOT/scripts/package-linux.sh")" ] \
+  || fail "install_desktop_entry differs between scripts/install.sh and scripts/package-linux.sh"
 
 # run_curl HOME [ENV=VALUE ...] / run_tarball HOME [ENV=VALUE ...]
 # Each run gets its own TMPDIR, which must be empty again afterwards (the curl
@@ -44,7 +44,7 @@ mkdir -p "$WORK/tmp"
 run_curl() {
   local home="$1"; shift
   env -i HOME="$home" USER=tester PATH="$WORK/shim:/usr/bin:/bin" TMPDIR="$WORK/tmp" "$@" \
-    ZERON_BASE_URL="file://$WORK/site" sh "$ROOT/edge/src/install.sh" >"$WORK/out.log" 2>&1 \
+    ZERON_BASE_URL="file://$WORK/site" sh "$ROOT/scripts/install.sh" >"$WORK/out.log" 2>&1 \
     || { cat "$WORK/out.log" >&2; fail "curl installer exited non-zero"; }
   [ -z "$(ls -A "$WORK/tmp")" ] || fail "curl installer left files in TMPDIR: $(ls -A "$WORK/tmp")"
 }

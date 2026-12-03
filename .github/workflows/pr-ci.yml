@@ -23,7 +23,7 @@ jobs:
       engine: ${{ steps.paths.outputs.engine }}
       desktop: ${{ steps.paths.outputs.desktop }}
       native: ${{ steps.paths.outputs.native }}
-      edge: ${{ steps.paths.outputs.edge }}
+      relay: ${{ steps.paths.outputs.relay }}
       installer: ${{ steps.paths.outputs.installer }}
       windows-package: ${{ steps.paths.outputs.windows-package }}
       ios: ${{ steps.paths.outputs.ios }}
@@ -61,8 +61,8 @@ jobs:
             apps/zgx/src apps/zgx/native apps/zgx/pixels apps/zgx/assets apps/zgx/.cargo \
             apps/zgx/build.rs apps/zgx/Cargo.toml apps/zgx/Cargo.lock \
             dist/macos scripts/package-zgx-macos.sh "${windows_package_paths[@]}"
-          scope edge edge
-          scope installer edge/src/install.sh scripts/package-linux.sh scripts/test-linux-desktop-entry.sh dist/zeron.desktop dist/zeron.png scripts/ci/apt-install.sh
+          scope relay relay
+          scope installer scripts/install.sh scripts/package-linux.sh scripts/test-linux-desktop-entry.sh dist/zeron.desktop dist/zeron.png scripts/ci/apt-install.sh
           scope windows-package "${windows_package_paths[@]}"
           mobile_paths=("${toolchain_paths[@]}" crates/mobile crates/mobile-bindgen crates/client assets/fonts)
           scope ios "${mobile_paths[@]}" crates/text apps/ios scripts/ios .github/workflows/macos.yml
@@ -74,7 +74,7 @@ jobs:
   engine:
     name: Engine, CLI and services
     needs: scope
-    if: needs.scope.outputs.engine == 'true' || needs.scope.outputs.edge == 'true' || needs.scope.outputs.installer == 'true'
+    if: needs.scope.outputs.engine == 'true' || needs.scope.outputs.installer == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -102,21 +102,6 @@ jobs:
             -p zeron -p zeron-engine -p zeron-sync -p zeron-update \
             --test background_engine --test cli --test e2e \
             --test transport_reliability --test update_transaction
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: needs.scope.outputs.edge == 'true'
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: |
-            edge/package-lock.json
-      - name: Exercise the edge coordinator
-        if: needs.scope.outputs.edge == 'true'
-        working-directory: edge
-        run: |
-          npm ci
-          npm run typecheck
-          npm run build
-          npm test
       - name: Exercise the Linux installers
         if: needs.scope.outputs.installer == 'true'
         run: |
@@ -277,9 +262,30 @@ jobs:
     if: needs.scope.outputs.android == 'true'
     uses: ./.github/workflows/android.yml
 
+  relay:
+    name: Self-hosted relay
+    needs: scope
+    if: needs.scope.outputs.relay == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # Node 24: native TypeScript type stripping and node:sqlite; the relay has
+      # no npm dependencies to install.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Pairing protocol tests
+        run: node --test test/*.test.ts
+
   result:
     name: CI result
-    needs: [scope, engine, desktop, native, ios, android]
+    needs: [scope, engine, desktop, native, ios, android, relay]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -288,7 +294,7 @@ jobs:
         env:
           SCOPE: ${{ needs.scope.result }}
           ENGINE: ${{ needs.engine.result }}
-          ENGINE_NEEDED: ${{ needs.scope.outputs.engine == 'true' || needs.scope.outputs.edge == 'true' || needs.scope.outputs.installer == 'true' }}
+          ENGINE_NEEDED: ${{ needs.scope.outputs.engine == 'true' || needs.scope.outputs.installer == 'true' }}
           DESKTOP: ${{ needs.desktop.result }}
           DESKTOP_NEEDED: ${{ needs.scope.outputs.desktop }}
           NATIVE: ${{ needs.native.result }}
@@ -297,6 +303,8 @@ jobs:
           IOS_NEEDED: ${{ needs.scope.outputs.ios }}
           ANDROID: ${{ needs.android.result }}
           ANDROID_NEEDED: ${{ needs.scope.outputs.android }}
+          RELAY: ${{ needs.relay.result }}
+          RELAY_NEEDED: ${{ needs.scope.outputs.relay }}
         shell: bash
         run: |
           required() {
@@ -313,3 +321,4 @@ jobs:
           required native "$NATIVE_NEEDED" "$NATIVE"
           required ios "$IOS_NEEDED" "$IOS"
           required android "$ANDROID_NEEDED" "$ANDROID"
+          required relay "$RELAY_NEEDED" "$RELAY"

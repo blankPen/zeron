@@ -1,6 +1,6 @@
 //! Session doc schema over `loro` — Rust port of `packages/session-doc/src/schema.ts`.
 //!
-//! Container layout (MUST stay shape-compatible with the TS edge/tail materializer):
+//! Container layout (MUST stay shape-compatible with the tail/diff sidecar materializer):
 //! - `meta`:     LoroMap  { chatId: string, schemaVersion: number }         (host-only writer)
 //! - `messages`: LoroList of LoroMap {
 //!   id, role, parts: LoroList<part map>, createdAt, deviceId, status?,

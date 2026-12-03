@@ -1138,7 +1138,7 @@ mod tests {
         checkpoint_posts: usize,
     }
 
-    /// A chat room as production's edge serves it today (edge/src/chat-room.ts on
+    /// A chat room as production's edge serves it today (relay/src/chat-room.ts on
     /// `main`): its state names no `relay`, it stores every push as a row, and it
     /// answers any frame it doesn't know with `bad_frame`. Plain-HTTP pulls are
     /// refused, so the socket does the work; checkpoint posts are counted.

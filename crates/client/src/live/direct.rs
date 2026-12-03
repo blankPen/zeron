@@ -22,7 +22,7 @@ impl zeron_preview::signaling::TokenSource for Bearer {
 pub(crate) fn start(inner: &Arc<ClientInner>) -> Option<ViewerPeers> {
     let config = zeron_preview::signaling::Config {
         edge_url: inner.config.edge_base().to_owned(),
-        org_id: inner.credentials.org_id().to_owned(),
+        org_id: inner.credentials.group_id().to_owned(),
         tokens: Arc::new(Bearer(Arc::downgrade(inner))),
     };
     match ViewerPeers::start(

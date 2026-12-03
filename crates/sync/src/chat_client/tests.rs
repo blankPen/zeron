@@ -2488,8 +2488,7 @@ async fn a_room_without_the_layer_leaves_the_session_on_stored_rows() {
         end
     });
     let client = ChatClient::connect_full(
-        connector(vec![pipe]), sink, fetch, "dev-a", 0, ChatTuning::default(), None, Some(relay),
-    )
+        connector(vec![pipe]), sink, fetch, "dev-a", 0, ChatTuning::default(), None, Some(relay), None,)
     .await
     .unwrap();
     client.set_queue_pushes(true);
@@ -2524,8 +2523,7 @@ async fn a_room_with_the_layer_queues_pushes_and_exchanges_relay_frames() {
         end
     });
     let client = ChatClient::connect_full(
-        connector(vec![pipe]), sink, fetch, "dev-a", 0, ChatTuning::default(), None, Some(relay.clone()),
-    )
+        connector(vec![pipe]), sink, fetch, "dev-a", 0, ChatTuning::default(), None, Some(relay.clone()), None,)
     .await
     .unwrap();
     client.set_queue_pushes(true);
@@ -2604,8 +2602,7 @@ async fn a_send_for_the_queue_stays_off_https_and_goes_by_enqueue_once_a_socket_
     let client = ChatClient::connect_full(
         connector(vec![pipe]), sink.clone(), fetch, "dev-a", 0, ChatTuning::default(),
         Some(Arc::new(RecordingPushTransport { pushes: pushes.clone() })),
-        Some(relay),
-    )
+        Some(relay), None,)
     .await
     .unwrap();
     expect_kind(&mut end, frame_type::HELLO).await;
@@ -2639,8 +2636,7 @@ async fn a_send_for_the_queue_still_goes_over_https_on_a_network_with_no_sockets
     let client = ChatClient::connect_full(
         connector(Vec::new()), sink.clone(), fetch, "dev-a", 0, ChatTuning::default(),
         Some(Arc::new(RecordingPushTransport { pushes: pushes.clone() })),
-        Some(relay),
-    )
+        Some(relay), None,)
     .await
     .unwrap();
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -2690,8 +2686,7 @@ async fn a_deferred_checkpoint_downloads_nothing_until_it_is_asked_for_and_then_
         "checkpointSeq": 3, "checkpointSize": 10, "rowCount": 0, "rowBytes": 0, "relay": 1});
     let relay = crate::chat_relay::RelayHandle::spawn("dev-a", sink.clone(), Default::default());
     let join = ChatClient::connect_full(
-        connector(vec![first, second]), sink.clone(), fetch, "dev-a", 3, ChatTuning::default(), None, Some(relay),
-    );
+        connector(vec![first, second]), sink.clone(), fetch, "dev-a", 3, ChatTuning::default(), None, Some(relay), None,);
     let (client, ()) = tokio::join!(join, async {
         expect_kind(&mut first_end, frame_type::HELLO).await;
         send(&first_end, frame_type::STATE, state.clone(), b"frontier").await;
@@ -2811,8 +2806,7 @@ async fn pulls_while_dials_fail(relay_on: bool) -> (u64, u64) {
     let client = ChatClient::connect_full(
         connector(Vec::new()), sink, fetch, "dev-a", 0, ChatTuning::default(),
         Some(Arc::new(CountingTransport { plain: plain.clone(), fallback: fallback.clone() })),
-        relay,
-    )
+        relay, None,)
     .await
     .unwrap();
     tokio::time::sleep(Duration::from_secs(120)).await;
@@ -2899,8 +2893,7 @@ async fn a_row_waiting_on_relayed_history_holds_its_cursor_and_doesnt_redial() {
         end
     });
     let client = ChatClient::connect_full(
-        connector(vec![pipe]), sink.clone(), fetch, "dev-a", 0, ChatTuning::default(), None, Some(relay),
-    )
+        connector(vec![pipe]), sink.clone(), fetch, "dev-a", 0, ChatTuning::default(), None, Some(relay), None,)
     .await
     .unwrap();
     let end = server.await.unwrap();
@@ -2959,8 +2952,7 @@ async fn a_row_parked_after_a_checkpoint_read_doesnt_read_it_again_or_redial() {
         drop(end);
     });
     let client = ChatClient::connect_full(
-        connector(vec![pipe]), sink.clone(), fetch, "dev-a", 0, ChatTuning::default(), None, Some(relay),
-    )
+        connector(vec![pipe]), sink.clone(), fetch, "dev-a", 0, ChatTuning::default(), None, Some(relay), None,)
     .await
     .unwrap();
     tokio::time::sleep(Duration::from_secs(600)).await;
@@ -3025,8 +3017,7 @@ async fn the_bootstrap_pull_and_the_first_socket_share_one_checkpoint_download()
         0,
         ChatTuning::default(),
         Some(Arc::new(CheckpointRows)),
-        None,
-    )
+        None, None,)
     .await
     .unwrap();
     // The pull found it missing and is downloading. The socket finds it missing too.
@@ -3337,10 +3328,164 @@ async fn relay_frames_go_out_before_the_backfill_finishes() {
         (announced.is_ok(), end)
     });
     let join = ChatClient::connect_full(
-        connector(vec![pipe]), sink, fetch, "phone", 0, ChatTuning::default(), None, Some(relay),
-    );
+        connector(vec![pipe]), sink, fetch, "phone", 0, ChatTuning::default(), None, Some(relay), None,);
     let (client, served) = tokio::join!(join, server);
     let (announced, _end) = served.unwrap();
     assert!(announced, "the announce waited for the backfill");
     client.unwrap().shutdown().await;
+}
+
+// ── end-to-end encryption: the group's key seals every payload ─────────────
+
+/// A paired device seals what it sends and opens what the room holds.
+#[tokio::test(start_paused = true)]
+async fn a_paired_device_seals_its_pushes_and_opens_the_rooms_rows() {
+    use crate::cipher::{open, seal, StaticGroupKey};
+
+    let key = [9u8; 32];
+    let (pipe, mut end) = pipe_pair();
+    let sink = Arc::new(RecordingSink::default());
+    let (fetch, _) = fetcher(b"");
+
+    let state = serde_json::json!({"headSeq": 1, "seqFloor": 0,
+        "checkpointSeq": 0, "checkpointSize": 0, "rowCount": 1, "rowBytes": 4});
+
+    let server = tokio::spawn(async move {
+        // The room's row is sealed: the client must open it.
+        serve_join(
+            &mut end,
+            state,
+            &[],
+            vec![(1, "dev-b", seal(&key, b"rowbytes").expect("seal the row"))],
+            false,
+        )
+        .await;
+        // And what the client pushes leaves sealed.
+        let push = expect_kind(&mut end, frame_type::PUSH).await;
+        push
+    });
+
+    let client = ChatClient::connect_full(
+        connector(vec![pipe]),
+        sink.clone(),
+        fetch,
+        "dev-a",
+        0,
+        ChatTuning::default(),
+        None,
+        None,
+        Some(Arc::new(StaticGroupKey(Some(key)))),
+    )
+    .await
+    .expect("join succeeds");
+
+    client.enqueue_update(vec![0xd1, 0xd2]);
+    let push = server.await.unwrap();
+
+    // What left the device is not the plaintext…
+    assert_ne!(
+        push.payload,
+        vec![0xd1, 0xd2],
+        "the push went out in the clear"
+    );
+    // …and it is the plaintext, sealed with the group's key.
+    assert_eq!(open(&key, &push.payload).expect("open the push"), vec![0xd1, 0xd2]);
+
+    // The row the room held arrived sealed and was opened before the doc saw it.
+    let rows = lock(&sink.rows).clone();
+    assert_eq!(rows.len(), 1, "the row landed");
+    assert_eq!(rows[0].0, b"rowbytes", "the row arrived in the clear");
+
+    client.shutdown().await;
+}
+
+/// A room that holds a row this device cannot open is a protocol failure,
+/// not a row to import: accepting it would put content on the wire in the
+/// clear.
+#[tokio::test(start_paused = true)]
+async fn a_row_that_is_not_sealed_is_refused_in_a_paired_group() {
+    use crate::cipher::StaticGroupKey;
+
+    let key = [3u8; 32];
+    let (pipe, mut end) = pipe_pair();
+    let sink = Arc::new(RecordingSink::default());
+    let (fetch, _) = fetcher(b"");
+
+    let state = serde_json::json!({"headSeq": 1, "seqFloor": 0,
+        "checkpointSeq": 0, "checkpointSize": 0, "rowCount": 1, "rowBytes": 4});
+
+    let server = tokio::spawn(async move {
+        // A clean join, then a row in the clear — as an old client (or a
+        // relay that rewrote one) would send it.
+        serve_join(&mut end, state, &[], vec![], false).await;
+        send(
+            &end,
+            frame_type::ROW,
+            serde_json::json!({"seq": 1, "device": "dev-b", "batchId": "b1"}),
+            b"rowbytes",
+        )
+        .await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    });
+
+    let client = ChatClient::connect_full(
+        connector(vec![pipe]),
+        sink.clone(),
+        fetch,
+        "dev-a",
+        0,
+        ChatTuning::default(),
+        None,
+        None,
+        Some(Arc::new(StaticGroupKey(Some(key)))),
+    )
+    .await
+    .expect("join succeeds");
+
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let rows = lock(&sink.rows).clone();
+    assert!(
+        rows.is_empty(),
+        "a row that is not sealed was imported: {rows:?}"
+    );
+
+    client.shutdown().await;
+    server.abort();
+}
+
+/// An unpaired device keeps the pre-pairing behaviour: its payloads travel
+/// in the clear, because it has no group to share a key with.
+#[tokio::test(start_paused = true)]
+async fn an_unpaired_device_pushes_in_the_clear() {
+    let (pipe, mut end) = pipe_pair();
+    let sink = Arc::new(RecordingSink::default());
+    let (fetch, _) = fetcher(b"");
+
+    let state = serde_json::json!({"headSeq": 0, "seqFloor": 0,
+        "checkpointSeq": 0, "checkpointSize": 0, "rowCount": 0, "rowBytes": 0});
+
+    let server = tokio::spawn(async move {
+        serve_join(&mut end, state, &[], vec![], false).await;
+        expect_kind(&mut end, frame_type::PUSH).await
+    });
+
+    let client = ChatClient::connect_full(
+        connector(vec![pipe]),
+        sink.clone(),
+        fetch,
+        "dev-a",
+        0,
+        ChatTuning::default(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("join succeeds");
+
+    client.enqueue_update(vec![0xd1]);
+    let push = server.await.unwrap();
+    assert_eq!(push.payload, vec![0xd1], "an unpaired device sends plain bytes");
+
+    client.shutdown().await;
 }

@@ -144,19 +144,11 @@ would run.
 
 ## Session notifications
 
-The edge sends them (`edge/src/push-notify.ts`, `registry-room.ts`): when a
-session's registry row changes it applies the desktop's rule (run finished,
-waiting on your input, run failed) and pushes to every phone that registered
-with `POST /registry/:org/push-target`. The app asks for permission the first
-time a session is started from the phone (or from Settings → Notifications),
-registers its APNs token with the choices from Settings, stays quiet while
-open, and opens the session a notification is tapped for.
-
-Setup once per deployment: an APNs auth key (Apple Developer → Keys →
-Apple Push Notifications service), then `wrangler secret put APNS_KEY_P8` (the
-`.p8` contents) and `wrangler secret put APNS_KEY_ID` in `edge/`. The
-TestFlight workflow enables the Push capability on the App ID itself.
-`/registry/:org/stats` shows registered phones and recent deliveries.
+The hosted edge used to send them (its `push-notify.ts` applied the desktop's
+rule — run finished, waiting on your input, run failed — when a session's
+registry row changed, and pushed through APNs). **That edge is gone and the
+relay has no APNs route yet**, so notifications do not currently reach phones;
+the app's registration and tap handling remain in place for when one lands.
 
 ## TestFlight release
 

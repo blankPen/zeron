@@ -452,7 +452,7 @@ leaves every chat on stored rows, exactly as before (`relay_layer_on` in `crates
 
 **Built and tested:**
 
-- The room's relay frames, offline queue and old-client signals (`edge/src/chat-room.ts`, `chat-relay.ts`).
+- The room's relay frames, offline queue and old-client signals (`relay/src/chat-room.ts`, `chat-relay.ts`).
 - The relay task: version exchange, resumable transfers, parked rows (`crates/sync/src/chat_relay.rs`,
   `chat_client.rs`).
 - The host's side: moving a chat between generations, the downgrade rule, the outbox rules

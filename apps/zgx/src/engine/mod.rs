@@ -153,7 +153,7 @@ impl Drop for Supervising {
 impl Engine {
     fn new() -> Self {
         let account = crate::auth::endpoint();
-        let config = Config::from_env(&account.edge, &account.client, account.port);
+        let config = Config::from_env(&account.relay);
         match &config {
             Ok(config) => eprintln!("zeron-zgx: engine: {}", config.describe()),
             Err(why) => eprintln!("zeron-zgx: engine: refused ({why}); nothing that needs it works"),

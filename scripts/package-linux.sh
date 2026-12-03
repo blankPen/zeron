@@ -171,7 +171,7 @@ ln -sfn "$APP_ROOT/current/zeron" "$HOME/.local/bin/zeron"
 # paths through the `current` symlink, which keeps working across updates. The
 # icon is referenced by path too: the only artwork is 1024x1024, a size the
 # hicolor theme doesn't index, so a name lookup alone can come up empty.
-# (Duplicated in edge/src/install.sh, the curl installer; keep the two in sync.)
+# (Duplicated in scripts/install.sh, the curl installer; keep the two in sync.)
 install_desktop_entry() {
   src="$1"
   app="$2"

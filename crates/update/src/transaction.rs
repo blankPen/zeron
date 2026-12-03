@@ -605,8 +605,12 @@ fn store_dirs(data_dir: &Path) -> Vec<PathBuf> {
     };
     let mut dirs = vec![data_dir.to_path_buf()];
     dirs.extend(subdirs(&data_dir.join("profiles")));
-    for org in subdirs(&data_dir.join("orgs")) {
-        dirs.extend(subdirs(&org));
+    // Account-scoped trees (an installation from before device pairing) and
+    // the group trees that replace them.
+    for root in ["orgs", "groups"] {
+        for org in subdirs(&data_dir.join(root)) {
+            dirs.extend(subdirs(&org));
+        }
     }
     dirs
 }

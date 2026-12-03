@@ -36,6 +36,7 @@ pub mod error;
 pub mod events;
 mod host_stream;
 mod live;
+pub mod pairing;
 pub mod providers;
 pub mod rpc;
 pub mod runtime;

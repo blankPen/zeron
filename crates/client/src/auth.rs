@@ -1,5 +1,6 @@
 //! Edge auth — `/auth/exchange`, `/auth/orgs`, `/auth/refresh`
-//! (edge/src/auth-routes.ts), plus the per-client bearer provider.
+//! (the retired edge's `auth-routes.ts`; device pairing is the identity now),
+//! plus the per-client bearer provider.
 //!
 //! Two live modes, mirroring the engine:
 //! - WorkOS: paste-code exchange → access/refresh pair; a refresh scoped to an
@@ -25,9 +26,9 @@ use crate::lock;
 /// Refresh this long before `exp` (legacy AppConfig: 60s early margin).
 pub const EARLY_REFRESH_SECS: i64 = 60;
 
-/// Production endpoints (edge/wrangler.jsonc). Mobile always talks to prod —
-/// a stale override once broke sign-in in the worst ghost way.
-pub const PRODUCTION_EDGE_URL: &str = "https://edge.zeron.sh";
+/// The self-hosted relay's default address: the placeholder every deployment
+/// overrides with its own (`ZERON_RELAY_URL`; the engine's config carries it).
+pub const DEFAULT_RELAY_URL: &str = "http://127.0.0.1:27641";
 pub const WORKOS_CLIENT_ID: &str = "client_01KWD0EAKZKD50YCQJNYSRE4BY";
 pub const WORKOS_API_BASE: &str = "https://api.workos.com";
 /// OAuth redirect: `zeron://callback?code=…&state=…`.
@@ -297,6 +298,11 @@ fn base64url_decode(input: &str) -> Option<Vec<u8>> {
 
 enum Mode {
     Demo,
+    /// A paired device mints a fresh short-lived relay JWT per call; there is
+    /// nothing to refresh and nothing stored.
+    Paired {
+        device: Arc<crate::pairing::DeviceIdentity>,
+    },
     Dev {
         bearer: String,
     },
@@ -325,6 +331,9 @@ impl TokenProvider {
         use crate::config::Credentials;
         let mode = match credentials {
             Credentials::Demo(_) => Mode::Demo,
+            Credentials::Paired { device, .. } => Mode::Paired {
+                device: device.clone(),
+            },
             Credentials::Dev { user_id, org_id } => Mode::Dev {
                 bearer: if org_id.is_empty() {
                     user_id.clone()
@@ -361,6 +370,10 @@ impl TokenProvider {
         match &self.mode {
             Mode::Demo => Err(ClientError::Auth(
                 "demo mode has no edge credentials".into(),
+            )),
+            Mode::Paired { device } => Ok(device.relay_jwt(
+                crate::pairing::RELAY_AUDIENCE,
+                chrono::Utc::now().timestamp(),
             )),
             Mode::Dev { bearer } => Ok(bearer.clone()),
             Mode::WorkOs {
@@ -573,6 +586,30 @@ mod tests {
             refresh_token: "r9".into(),
         });
         assert_eq!(tokens.bearer().await.unwrap(), "x.y.z");
+    }
+
+    #[tokio::test]
+    async fn paired_bearer_is_a_fresh_relay_jwt() {
+        use crate::pairing::{DeviceIdentity, RELAY_AUDIENCE};
+        let events = EventPump::new(Arc::new(crate::events::NullListener));
+        let device = Arc::new(DeviceIdentity::generate());
+        let credentials = crate::config::Credentials::Paired {
+            device: device.clone(),
+            group_id: "11".repeat(16),
+            group_key: None,
+        };
+        let tokens = TokenProvider::new(&credentials, "http://unused", events);
+        let bearer = tokens.bearer().await.unwrap();
+        let sub = crate::pairing::verify_relay_jwt(
+            &bearer,
+            &device.sign_pub(),
+            RELAY_AUDIENCE,
+            chrono::Utc::now().timestamp(),
+        )
+        .unwrap();
+        assert_eq!(sub, device.device_id());
+        assert_eq!(credentials.group_id(), "11".repeat(16));
+        assert_eq!(credentials.user_id(), device.device_id());
     }
 
     #[tokio::test]

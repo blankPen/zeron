@@ -1,6 +1,7 @@
 //! Attachment bytes in transit to a Cloud machine
-//! (`/blob/{chatId}/attachments/{uploadId}`, edge/src/attachment-blobs.ts;
-//! docs/design/cloud-attachments.md).
+//! (`/blob/{chatId}/attachments/{uploadId}`; docs/design/cloud-attachments.md).
+//! The hosted edge that served it is gone, so a relay answers 404 and the
+//! send falls back to the peer link ([`PutError::Unsupported`]).
 //!
 //! A peer link can't reach a sleeping machine, so for a Cloud-hosted chat the
 //! sender stores the bytes at the edge FIRST, and only then writes the message.

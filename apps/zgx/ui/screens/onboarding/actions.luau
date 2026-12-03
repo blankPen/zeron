@@ -176,6 +176,14 @@ function M.finished(step: state.Step)
 	end
 end
 
+-- Paired: the same way through as a sign-in, without an account's pages or
+-- username (the group is the identity).
+function M.paired()
+	state.path:set("skipped")
+	state.name_done:set(true)
+	M.start_run({})
+end
+
 -- Without an account: the look, then the agents.
 function M.skip_sign_in()
 	state.path:set("skipped")

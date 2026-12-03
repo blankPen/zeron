@@ -1,10 +1,11 @@
-//! Who a signing key belongs to: the `/plugin-keys` edge routes, their cache
+//! Who a signing key belongs to: a [`KeyDirectory`] (the hosted `/plugin-keys`
+//! routes are gone with the Workers edge; no relay route exists yet, so a
+//! directory-less engine leaves plugins unverified), their cache
 //! (`<data>/plugin-keys.json`), and this device's key registration
 //! (`<data>/plugin-signing-key.json`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -29,16 +30,14 @@ pub const COULD_NOT_CHECK: &str = "Couldn't check who made it";
 pub const CHECKING: &str = "Checking who made it";
 pub const NO_USERNAME: &str = "Its author hasn't claimed a username";
 
-const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// What the edge says about a key.
+/// What the directory says about a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
     Found {
         username: Option<String>,
         mine: bool,
         revoked: bool,
-        /// The edge's word: not revoked, and its owner holds a username.
+        /// The directory's word: not revoked, and its owner holds a username.
         /// `None` from an edge before it said so.
         verified: Option<bool>,
     },
@@ -74,7 +73,8 @@ pub struct KeyRow {
     pub revoked_at: Option<i64>,
 }
 
-/// The `/plugin-keys` routes, behind a trait so tests can stand in for the edge.
+/// A key directory (the removed edge's `/plugin-keys`), behind a trait so
+/// tests — and, one day, the relay — can stand in for it.
 #[async_trait]
 pub trait KeyDirectory: Send + Sync + 'static {
     async fn lookup(&self, key: &str) -> Result<Lookup, String>;
@@ -84,141 +84,10 @@ pub trait KeyDirectory: Send + Sync + 'static {
     /// already, or isn't the account's).
     async fn revoke(&self, key: &str) -> Result<(), String>;
     /// The account's keys added or revoked after `since` (epoch ms), and
-    /// the edge's now.
+    /// the directory's now.
     async fn keys_since(&self, since: i64) -> Result<(Vec<KeyRow>, i64), String>;
 }
 
-/// The real edge, with the signed-in user's bearer.
-pub struct EdgeDirectory {
-    url: String,
-    token: Arc<dyn zeron_rpc::TokenSource>,
-    http: reqwest::Client,
-}
-
-impl EdgeDirectory {
-    pub fn new(url: &str, token: Arc<dyn zeron_rpc::TokenSource>) -> Self {
-        Self {
-            url: url.trim_end_matches('/').to_owned(),
-            token,
-            http: reqwest::Client::builder()
-                .timeout(HTTP_TIMEOUT)
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new()),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct LookupReply {
-    #[serde(default)]
-    username: Option<String>,
-    #[serde(default)]
-    mine: bool,
-    #[serde(default)]
-    revoked: bool,
-    #[serde(default)]
-    verified: Option<bool>,
-}
-
-#[async_trait]
-impl KeyDirectory for EdgeDirectory {
-    async fn lookup(&self, key: &str) -> Result<Lookup, String> {
-        let token = self.token.token().await.map_err(|e| e.to_string())?;
-        let response = self
-            .http
-            .get(format!("{}/plugin-keys/{key}", self.url))
-            .bearer_auth(token)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        match response.status().as_u16() {
-            404 => Ok(Lookup::Unknown),
-            200 => {
-                let reply: LookupReply = response.json().await.map_err(|e| e.to_string())?;
-                Ok(Lookup::Found {
-                    username: reply.username,
-                    mine: reply.mine,
-                    revoked: reply.revoked,
-                    verified: reply.verified,
-                })
-            }
-            status => Err(format!("plugin-keys lookup: HTTP {status}")),
-        }
-    }
-
-    async fn register(&self, key: &str, device_id: &str, proof: &str, step_up: Option<&str>) -> Result<(), RegisterError> {
-        let token = self
-            .token
-            .token()
-            .await
-            .map_err(|e| RegisterError::Other(e.to_string()))?;
-        let response = self
-            .http
-            .post(format!("{}/plugin-keys", self.url))
-            .bearer_auth(token)
-            .json(&match step_up {
-                Some(ticket) => serde_json::json!({ "key": key, "deviceId": device_id, "proof": proof, "stepUp": ticket }),
-                None => serde_json::json!({ "key": key, "deviceId": device_id, "proof": proof }),
-            })
-            .send()
-            .await
-            .map_err(|e| RegisterError::Other(e.to_string()))?;
-        let status = response.status().as_u16();
-        if (200..300).contains(&status) {
-            return Ok(());
-        }
-        let body: serde_json::Value = response.json().await.unwrap_or_default();
-        let code = body
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        Err(match (status, code) {
-            (409, "key_revoked") => RegisterError::Revoked,
-            (409, _) => RegisterError::Taken,
-            (403, "step_up_required") => RegisterError::StepUp,
-            _ => RegisterError::Other(format!("plugin-keys register: HTTP {status} {code}")),
-        })
-    }
-
-    async fn revoke(&self, key: &str) -> Result<(), String> {
-        let token = self.token.token().await.map_err(|e| e.to_string())?;
-        let response = self
-            .http
-            .delete(format!("{}/plugin-keys/{key}", self.url))
-            .bearer_auth(token)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        match response.status().as_u16() {
-            // Revoked now or before; or not this account's to revoke.
-            200..=299 | 404 => Ok(()),
-            status => Err(format!("plugin-keys revoke: HTTP {status}")),
-        }
-    }
-
-    async fn keys_since(&self, since: i64) -> Result<(Vec<KeyRow>, i64), String> {
-        #[derive(Deserialize)]
-        struct Reply {
-            #[serde(default)]
-            keys: Vec<KeyRow>,
-            #[serde(default)]
-            now: i64,
-        }
-        let token = self.token.token().await.map_err(|e| e.to_string())?;
-        let response = self
-            .http
-            .get(format!("{}/plugin-keys?since={since}", self.url))
-            .bearer_auth(token)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("plugin-keys list: HTTP {}", response.status().as_u16()));
-        }
-        let reply: Reply = response.json().await.map_err(|e| e.to_string())?;
-        Ok((reply.keys, reply.now))
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedKey {
@@ -285,7 +154,7 @@ impl CachedKey {
 /// (live, its owner holding a username) and `old` (revoked or not: a lost
 /// machine's key is revoked) belong to the same owner, by the username the
 /// edge answers for each. Usernames are never handed to another account
-/// (`edge/src/user-directory.ts`), so the same name is the same account. A
+/// (the retired edge's `user-directory.ts`), so the same name was the same account. A
 /// key whose owner was renamed between the two lookups doesn't match: the
 /// update is refused, as it was before.
 pub fn same_account(old: &CachedKey, new: &CachedKey) -> bool {

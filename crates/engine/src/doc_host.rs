@@ -164,9 +164,10 @@ const RELAY_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(15 * 6
 const RELAY_MIN_VERSION: (u64, u64, u64) = (0, 2, 12);
 
 /// Edge connection config. The bearer is a **provider**, never a snapshot:
-/// every room (re)connect and HTTP request re-reads it, so WorkOS access-token
-/// refreshes (~1h expiry) take effect without an engine restart. Dev bearers
-/// (which never expire) ride the same seam as a [`zeron_rpc::StaticToken`].
+/// every room (re)connect and HTTP request mints a fresh self-signed relay
+/// JWT (`docs/plans/2026-12-02-device-pairing.md`), so a group change needs no
+/// engine restart. Dev bearers (which never expire) ride the same seam as a
+/// [`zeron_rpc::StaticToken`].
 #[derive(Clone)]
 pub struct EdgeConfig {
     /// Edge base URL (`http(s)://…`); rewritten to `ws(s)` for the room socket.
@@ -179,6 +180,11 @@ pub struct EdgeConfig {
     /// socket meant reverse-engineering devices from rotating IPv6 privacy
     /// addresses; never again. Empty = omitted (tests).
     pub device_id: String,
+    /// The group's key, when this device is paired: every payload that leaves
+    /// this engine is sealed with it, so the relay stores ciphertext only
+    /// (`docs/plans/2026-12-02-device-pairing.md`). `None` (an unpaired
+    /// device, dev mode) keeps the payloads in the clear.
+    pub group_key: Option<Arc<dyn zeron_sync::cipher::GroupKeySource>>,
 }
 
 impl std::fmt::Debug for EdgeConfig {
@@ -186,6 +192,7 @@ impl std::fmt::Debug for EdgeConfig {
         f.debug_struct("EdgeConfig")
             .field("url", &self.url)
             .field("token", &"<provider>")
+            .field("group_key", &self.group_key.as_ref().map(|_| "<key>"))
             .finish()
     }
 }
@@ -196,6 +203,7 @@ impl EdgeConfig {
             url: url.into(),
             token,
             device_id: String::new(),
+            group_key: None,
         }
     }
 
@@ -203,6 +211,21 @@ impl EdgeConfig {
     pub fn with_device(mut self, device_id: impl Into<String>) -> Self {
         self.device_id = device_id.into();
         self
+    }
+
+    /// Seal this engine's payloads with the group's key.
+    pub fn with_group_key(
+        mut self,
+        group_key: Arc<dyn zeron_sync::cipher::GroupKeySource>,
+    ) -> Self {
+        self.group_key = Some(group_key);
+        self
+    }
+
+    /// The group key source, for the layers that seal their own payloads
+    /// (the chat client, the checkpoint upload).
+    pub fn group_key_source(&self) -> Option<Arc<dyn zeron_sync::cipher::GroupKeySource>> {
+        self.group_key.clone()
     }
 
     /// Fixed bearer — dev mode and tests, where tokens never expire.
@@ -1361,6 +1384,13 @@ impl ChatDocHandle {
 impl DocHost {
     pub(crate) fn downgrade(&self) -> WeakDocHost {
         WeakDocHost(Arc::downgrade(&self.inner))
+    }
+
+    /// The edge configuration this host's rooms use — the base URL, the
+    /// bearer provider and the group's key every payload is sealed with.
+    /// `None` = fully offline operation.
+    pub fn edge(&self) -> Option<&EdgeConfig> {
+        self.inner.config.edge.as_ref()
     }
 
     pub fn new(store: Arc<DocsStore>, config: DocHostConfig) -> Self {
@@ -3145,6 +3175,9 @@ impl DocHost {
                         cursor,
                         transport,
                         relay.clone(),
+                        // The group's key: every row, push and checkpoint
+                        // this room carries is sealed with it.
+                        edge.group_key_source(),
                     ),
                 )
                 .await;
@@ -3927,7 +3960,7 @@ impl DocHost {
             let size = snapshot.len() as u64;
             let frontier_sent = frontier.clone();
             let parts = chat2_checkpoint_parts(snapshot.len());
-            match post_chat2_checkpoint(&http, &edge.url, &chat_id, &bearer, seq_covered, &frontier, &commit_flags, snapshot).await {
+            match post_chat2_checkpoint(&http, &edge.url, &chat_id, &bearer, seq_covered, &frontier, &commit_flags, snapshot, edge.group_key_source().as_deref()).await {
                 Ok(()) => {
                     tracing::info!(chat = %chat_id, seq_covered, reason, size, parts, "chat2 checkpoint posted");
                     if let Some(state) = &relay_state

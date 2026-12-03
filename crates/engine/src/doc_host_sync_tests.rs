@@ -1609,7 +1609,7 @@ struct RelayRoomState {
     wakes: usize,
 }
 
-/// A relay-era chat room as `edge/src/chat-room.ts` runs one with the layer
+/// A relay-era chat room as `relay/src/chat-room.ts` runs one with the layer
 /// on: it stores nothing, forwards relay frames between whoever is in it, and
 /// wakes the chat's host when a reader joins or asks the host directly while
 /// it's away (at most once a minute). Plain-HTTP pulls are refused.

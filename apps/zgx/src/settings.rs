@@ -24,19 +24,6 @@
 //!                                       `ui.image` takes files only): fetched
 //!                                       once, kept by the URL's hash; nil if
 //!                                       it can't be had
-//!   account.delete({ confirm })         the account deleted by the engine
-//!                                       (`DeleteAccount`, your address typed
-//!                                       back; it answers {ok, error?}). Refused
-//!                                       step_up_required until
-//!                                       you've just signed in again (R16: no
-//!                                       local agent can delete it), last_admin,
-//!                                       busy, try_again
-//!   account.delete_signed_in({ confirm }) the same after signing in again: the
-//!                                       engine's sign-in page (`StepUp`) opened
-//!                                       in the browser, then the deletion
-//!                                       retried until it lands; cancelled
-//!                                       (account.cancel_step_up), timed_out
-//!   account.cancel_step_up              stops waiting for that sign-in
 //!   account.signing_keys                { keys = { { key, fingerprint,
 //!                                         device_name, this_device,
 //!                                         created_at, revoked_at? } },
@@ -94,6 +81,17 @@ const ENGINE_METHODS: &[&str] = &[
     // Whether this window has the keys: banners set to "only when in the
     // background" hold while it does.
     "SetViewportFocus",
+    // Device pairing (Settings → Devices): this device's code, group and
+    // peers. The engine refuses them from other devices (`local_only`).
+    "PairingStatus",
+    "PairingCode",
+    "PairingClaim",
+    "PairingPending",
+    "PairingApprove",
+    "PairingReject",
+    "PairingPeers",
+    "PairingRevoke",
+    "PairingUnpair",
 ];
 
 pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
@@ -178,25 +176,6 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
             (status, body) => Err(outcome(status, &body).into()),
         }
     } });
-    // Deleting the account is the engine's, with the ticket of a sign-in
-    // made just now (R16): the bearer alone can't, so no local agent can.
-    host.async_action("account.delete", |args| {
-        let confirm = args.field("confirm").map(text).unwrap_or_default();
-        { let allowed = crate::plugins::preview::refuse("account.delete"); async move {
-            allowed?;
-            delete_account(&confirm).await.map(|()| Value::Bool(true)).map_err(String::from)
-        } }
-    });
-    host.async_action("account.delete_signed_in", |args| {
-        let confirm = args.field("confirm").map(text).unwrap_or_default();
-        { let allowed = crate::plugins::preview::refuse("account.delete_signed_in"); async move {
-            allowed?;
-            delete_signed_in(&confirm).await.map(|()| Value::Bool(true)).map_err(String::from)
-        } }
-    });
-    host.action("account.cancel_step_up", |_| {
-        STEP_UP.with(|n| n.set(n.get() + 1));
-    });
     host.async_action("account.signing_keys", |_| { let allowed = crate::plugins::preview::refuse("account.signing_keys"); async move {
         allowed?;
         let answer = engine::get()
@@ -299,6 +278,13 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
                     // An engine too old for the method: said as what to do.
                     if error.to_ascii_lowercase().contains("unknown method") {
                         "outdated".into()
+                    } else if error.contains("without device pairing")
+                        || error.contains("pairing identity could not be loaded")
+                    {
+                        // An engine that runs WorkOS accounts rather than
+                        // pairing (or lost its key): Settings hides the
+                        // pairing section instead of showing a failure.
+                        "pairing_disabled".into()
                     } else {
                         engine::outcome(&error).into()
                     }
@@ -506,78 +492,6 @@ fn sound_file(data: &[u8]) -> Option<std::path::PathBuf> {
     let path = std::env::temp_dir().join(format!("zeron-zgx-sound-{}-{id}.wav", std::process::id()));
     std::fs::write(&path, data).ok()?;
     Some(path)
-}
-
-thread_local! {
-    /// Which wait for a sign-in again is the live one: cancelling moves it on.
-    static STEP_UP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// How long a sign-in again is waited for (the engine keeps its ticket 10
-/// minutes at most), and how often the deletion is tried meanwhile (each try
-/// is the engine's alone until the ticket lands: it asks the edge nothing).
-const STEP_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-const STEP_UP_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// The engine's `DeleteAccount`, once.
-async fn delete_account(confirm: &str) -> Result<(), Outcome> {
-    let answer = engine::get()
-        .call("DeleteAccount", json!({ "confirm": confirm }))
-        .await
-        // (An RPC error: the engine itself didn't answer.)
-        .map_err(|error| engine::outcome(&error))?;
-    delete_answer(&answer)
-}
-
-/// Signs in again (the engine's `StepUp` page, in the browser), then deletes
-/// once that sign-in lands: tried every second until it does, it's
-/// cancelled, or ten minutes pass.
-async fn delete_signed_in(confirm: &str) -> Result<(), Outcome> {
-    let live = STEP_UP.with(|n| {
-        n.set(n.get() + 1);
-        n.get()
-    });
-    let answer = engine::get().call("StepUp", json!({})).await.map_err(|error| engine::outcome(&error))?;
-    let url = answer["url"].as_str().unwrap_or_default();
-    if !url.starts_with("https://") {
-        return Err("failed");
-    }
-    if let Err(error) = crate::auth::open_sign_in(url) {
-        eprintln!("zeron-zgx: account: the browser didn't open: {error}");
-        return Err("failed");
-    }
-    let until = std::time::Instant::now() + STEP_UP_WAIT;
-    loop {
-        zgx::timer::sleep(STEP_UP_EVERY).await;
-        if STEP_UP.with(std::cell::Cell::get) != live {
-            return Err("cancelled");
-        }
-        match delete_account(confirm).await {
-            Err("step_up_required") if std::time::Instant::now() < until => {}
-            Err("step_up_required") => return Err("timed_out"),
-            other => return other,
-        }
-    }
-}
-
-/// `DeleteAccount`'s answer: `{ok: true}`, or `{ok: false, error}` with the
-/// engine's code, as the word the page says.
-fn delete_answer(answer: &Json) -> Result<(), Outcome> {
-    if answer["ok"].as_bool() == Some(true) {
-        return Ok(());
-    }
-    Err(match answer["error"].as_str().unwrap_or_default() {
-        "step_up_required" => "step_up_required",
-        "signed_out" => "signed_out",
-        "offline" => "offline",
-        "invalid" => "invalid",
-        "last_admin" => "last_admin",
-        "busy" => "busy",
-        // Anything else on the edge: nothing was deleted, and the same
-        // ticket still works.
-        "upstream" => "try_again",
-        _ => "failed",
-    })
 }
 
 /// What a refusal says, by its status and the edge's word.
@@ -830,18 +744,6 @@ mod tests {
         assert_eq!(read["keys"][1]["revoked_at"], 4.0);
         assert_eq!(read["keys"][1]["device_name"], "dev");
         assert_eq!(read["keys"][1]["device_id"], "d3");
-    }
-
-    #[test]
-    fn delete_answers_are_said_as_words() {
-        assert_eq!(delete_answer(&json!({ "ok": true })), Ok(()));
-        let refused = |code: &str| delete_answer(&json!({ "ok": false, "error": code, "message": "…" }));
-        for code in ["step_up_required", "signed_out", "offline", "invalid", "last_admin", "busy"] {
-            assert_eq!(refused(code), Err(code));
-        }
-        assert_eq!(refused("upstream"), Err("try_again"));
-        assert_eq!(refused("something_new"), Err("failed"));
-        assert_eq!(delete_answer(&json!({})), Err("failed"));
     }
 
     #[test]

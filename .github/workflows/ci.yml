@@ -105,13 +105,6 @@ jobs:
       rust-tests: false
       pass-key: ${{ fromJSON(needs.plan.outputs.keys).cursor || '' }}
 
-  edge:
-    needs: [plan, admit]
-    if: fromJSON(needs.plan.outputs.suites).edge
-    uses: ./.github/workflows/preview-tests.yml
-    with:
-      pass-key: ${{ fromJSON(needs.plan.outputs.keys).edge || '' }}
-
   installer:
     needs: [plan, admit]
     if: fromJSON(needs.plan.outputs.suites).installer
@@ -177,7 +170,7 @@ jobs:
 
   result:
     name: Full CI result
-    needs: [plan, admit, linux-core, cursor, edge, installer, voice, windows, macos, ios, android, zgx]
+    needs: [plan, admit, linux-core, cursor, installer, voice, windows, macos, ios, android, zgx]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

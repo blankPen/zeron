@@ -530,7 +530,7 @@ mod tests {
         assert_eq!(reopened.get_map("meta").get_value().to_json_value()["note"], "a change");
     }
     /// Runs only on an explicitly supplied local snapshot; never writes back
-    /// to it or connects to an edge/production room.
+    /// to it or connects to a relay room.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires ZERON_WHALE_SNAPSHOT; reads privately supplied snapshot into a temporary store"]
     async fn real_whale_replay_keeps_146_heartbeats_running_on_two_workers() {

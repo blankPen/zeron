@@ -4,11 +4,14 @@
 //! [`crate::ClientEvent::AuthRefreshed`].
 
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::pairing::DeviceIdentity;
 
 /// Static per-install configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientConfig {
-    /// Edge base URL, e.g. `https://edge.zeron.sh` (no trailing slash needed).
+    /// Relay base URL, e.g. `https://relay.example` (no trailing slash needed).
     pub edge_url: String,
     /// Writable directory for registry/doc snapshots and caches. Scoped by the
     /// platform to the signed-in identity (sign-out wipes it).
@@ -57,9 +60,22 @@ pub struct AuthTokens {
     pub refresh_token: String,
 }
 
-/// How this client authenticates against the edge.
+/// How this client authenticates against the relay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Credentials {
+    /// A paired device: its local Ed25519/X25519 identity plus the group it
+    /// syncs in (`docs/plans/2026-12-02-device-pairing.md`). Every request
+    /// carries a fresh short-lived relay JWT signed by this device — there is
+    /// no refresh token, no session, and no account.
+    Paired {
+        device: Arc<DeviceIdentity>,
+        group_id: String,
+        /// The group's symmetric key, when this device holds it: the sync
+        /// payloads are sealed with it, so the relay stores ciphertext only
+        /// (`docs/plans/2026-12-02-device-pairing.md`). `None` before the
+        /// device collects its key from the relay.
+        group_key: Option<crate::pairing::GroupKey>,
+    },
     /// WorkOS session scoped to `org_id` (the token carries the `org_id`
     /// claim the registry room requires).
     WorkOs {
@@ -78,15 +94,31 @@ impl Credentials {
         matches!(self, Credentials::Demo(_))
     }
 
-    pub fn org_id(&self) -> &str {
+    /// The namespace every room URL carries: the group for a paired device,
+    /// the organization for the legacy account modes.
+    pub fn group_id(&self) -> &str {
         match self {
+            Credentials::Paired { group_id, .. } => group_id,
             Credentials::WorkOs { org_id, .. } | Credentials::Dev { org_id, .. } => org_id,
             Credentials::Demo(_) => "demo",
         }
     }
 
+    /// The group's key, when this device holds it: the sync layer seals its
+    /// payloads with it, so the relay stores ciphertext only.
+    pub fn group_key(&self) -> Option<[u8; 32]> {
+        match self {
+            Credentials::Paired { group_key, .. } => {
+                group_key.as_ref().map(|key| *key.as_bytes())
+            }
+            _ => None,
+        }
+    }
+
+    /// This device's stable id: the identity fingerprint when paired.
     pub fn user_id(&self) -> &str {
         match self {
+            Credentials::Paired { device, .. } => device.device_id(),
             Credentials::WorkOs { user_id, .. } | Credentials::Dev { user_id, .. } => user_id,
             Credentials::Demo(_) => "demo",
         }

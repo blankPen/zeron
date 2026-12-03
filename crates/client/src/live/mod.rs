@@ -465,13 +465,13 @@ impl LiveBackend {
         let provider: Arc<dyn UrlProvider> = Arc::new(RegistryUrl {
             bearer: Self::bearer(inner),
             edge: self.edge.clone(),
-            org_id: inner.credentials.org_id().to_owned(),
+            org_id: inner.credentials.group_id().to_owned(),
             device_id: inner.config.device_id.clone(),
         });
         let transport: Arc<dyn RegistryTransport> = Arc::new(RegistryHttp {
             bearer: Self::bearer(inner),
             edge: self.edge.clone(),
-            org_id: inner.credentials.org_id().to_owned(),
+            org_id: inner.credentials.group_id().to_owned(),
             device_id: inner.config.device_id.clone(),
             relay: inner.config.relay_layer,
         });

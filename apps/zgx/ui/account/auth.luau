@@ -49,6 +49,16 @@ end)
 M.env = ui.computed(function(): string
 	return (M.account:get() :: Account).env
 end)
+-- This installation is paired-device identity (`docs/plans/2026-12-02-device-pairing.md`):
+-- the way in is another device's pairing code, not the browser.
+M.pairing = ui.computed(function(): boolean
+	return (M.account:get() :: any).pairing == true
+end)
+-- This pairing installation is in a group (its identity alone is signed in
+-- from the first run, so `state` is no guide).
+M.paired = ui.computed(function(): boolean
+	return (M.account:get() :: any).paired == true
+end)
 
 -- Each sign-in started; only the last one's answer is passed on (a second
 -- click gives up the first, whose "cancelled" nobody needs to hear).
@@ -89,6 +99,115 @@ function M.sign_out(done: (() -> ())?)
 			done()
 		end
 	end, function() end)
+end
+
+-- Pairing, the way in for a paired-device installation
+-- (`docs/plans/2026-12-02-device-pairing.md`). Every call answers with the
+-- engine's view; a failure rejects with one of the outcome words `says`
+-- knows (and "not_pairing" from an engine that runs accounts).
+export type PairingStatus = {
+	deviceId: string,
+	groupId: string?,
+	paired: boolean,
+	name: string,
+	relayUrl: string,
+}
+export type PairingCodeView = {
+	code: string,
+	codeId: string,
+	groupId: string,
+	expiresAt: number,
+}
+export type PairingClaim = {
+	claimId: string,
+	groupId: string?,
+	expiresAt: number,
+}
+export type PairingPending = {
+	claimId: string,
+	deviceId: string,
+	name: string,
+	groupId: string?,
+	createdAt: number,
+	expiresAt: number,
+	hasWrappedKey: boolean,
+}
+
+-- This device's pairing state. `synced` also collects a wrapped key another
+-- device delivered, which is what makes a joiner paired.
+function M.pairing_status(done: ((PairingStatus) -> ())?, failed: ((string) -> ())?)
+	ui.call("account.pairing_status"):after(function(answer: unknown)
+		if done then
+			done(answer :: PairingStatus)
+		end
+	end, function(err: any)
+		if failed then
+			failed(err.message)
+		end
+	end)
+end
+
+-- Show a code for another device to enter.
+function M.pairing_code(done: ((PairingCodeView) -> ())?, failed: ((string) -> ())?)
+	ui.call("account.pairing_code"):after(function(answer: unknown)
+		if done then
+			done(answer :: PairingCodeView)
+		end
+	end, function(err: any)
+		if failed then
+			failed(err.message)
+		end
+	end)
+end
+
+-- Enter another device's code: a claim waits on that device's approval.
+function M.pairing_claim(code: string, done: ((PairingClaim) -> ())?, failed: ((string) -> ())?)
+	ui.call("account.pairing_claim", code):after(function(answer: unknown)
+		if done then
+			done(answer :: PairingClaim)
+		end
+	end, function(err: any)
+		if failed then
+			failed(err.message)
+		end
+	end)
+end
+
+-- Claims waiting on this device to decide.
+function M.pairing_pending(done: (({ PairingPending }) -> ())?, failed: ((string) -> ())?)
+	ui.call("account.pairing_pending"):after(function(answer: any)
+		if done then
+			done(answer.claims or {})
+		end
+	end, function(err: any)
+		if failed then
+			failed(err.message)
+		end
+	end)
+end
+
+function M.pairing_approve(claim_id: string, done: (() -> ())?, failed: ((string) -> ())?)
+	ui.call("account.pairing_approve", claim_id):after(function()
+		if done then
+			done()
+		end
+	end, function(err: any)
+		if failed then
+			failed(err.message)
+		end
+	end)
+end
+
+function M.pairing_reject(claim_id: string, done: (() -> ())?, failed: ((string) -> ())?)
+	ui.call("account.pairing_reject", claim_id):after(function()
+		if done then
+			done()
+		end
+	end, function(err: any)
+		if failed then
+			failed(err.message)
+		end
+	end)
 end
 
 -- What each way a sign-in can end says, said as what happened and what to

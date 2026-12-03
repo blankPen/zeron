@@ -1,5 +1,5 @@
 //! RegistryDoc unit tests. The merge cases mirror
-//! `edge/src/registry-core.test.ts` — shared vectors; change both together.
+//! `relay/test/registry.test.ts` — shared vectors; change both together.
 //! The typed-API cases mirror `workspace.rs`'s tests so the drop-in claim is
 //! tested, not asserted.
 
@@ -2036,7 +2036,7 @@ fn status_changes_never_coalesce_but_keepalives_do() {
     );
 }
 
-/// Mirror of `notificationFor` (edge/src/push-notify.ts).
+/// Mirror of `notificationFor` (the retired edge's `push-notify.ts`).
 fn notification(
     before: Option<&RegistryRow>,
     after: &RegistryRow,

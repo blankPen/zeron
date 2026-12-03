@@ -1,5 +1,5 @@
 //! Convergence of the relay layer with real Loro docs, through a room that
-//! follows the DO's relay rules (`edge/src/chat-room.ts`, tested against real
+//! follows the DO's relay rules (`relay/src/chat-room.ts`, tested against real
 //! workerd in `chat-relay.workerd.test.ts`) and can lose or reorder anything.
 //! Virtual clock: a five-minute scenario runs in milliseconds.
 

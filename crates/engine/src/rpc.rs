@@ -2903,16 +2903,17 @@ impl AuthRpc {
         matches!(
             method,
             methods::AUTH_STATUS
-                | methods::SIGN_IN
-                | methods::SIGN_IN_HEADLESS
-                | methods::COMPLETE_SIGN_IN
                 | methods::SIGN_OUT
                 | methods::ACCESS_TOKEN
-                | methods::STEP_UP
-                | methods::DELETE_ACCOUNT
-                | methods::LIST_ORGS
-                | methods::CREATE_ORG
-                | methods::SELECT_ORG
+                | methods::PAIRING_STATUS
+                | methods::PAIRING_CODE
+                | methods::PAIRING_CLAIM
+                | methods::PAIRING_PENDING
+                | methods::PAIRING_APPROVE
+                | methods::PAIRING_REJECT
+                | methods::PAIRING_PEERS
+                | methods::PAIRING_REVOKE
+                | methods::PAIRING_UNPAIR
         )
     }
 }
@@ -2922,115 +2923,108 @@ impl RpcService for AuthRpc {
     async fn handle(&self, method: &str, params: serde_json::Value) -> Result<RpcReply, RpcError> {
         match method {
             methods::AUTH_STATUS => Ok(RpcReply::Stream(watch_stream(self.auth.watch_state()))),
-            methods::SIGN_IN => {
-                // `{screenHint?, fresh?}`; absent (the desktop app's `{}`),
-                // the hosted page opens as it always has.
-                let options: crate::auth::SignInOptions = if params.is_null() {
-                    Default::default()
-                } else {
-                    parse_params(params)?
-                };
-                let url = self
+            methods::SIGN_OUT => {
+                self.auth.sign_out();
+                RpcReply::value(&serde_json::json!({ "ok": true }))
+            }
+            // The local bearer (a self-signed relay JWT in pairing mode). No
+            // refresh token, so `expiresAt` is null.
+            methods::ACCESS_TOKEN => match self.auth.access_token().await {
+                Ok(token) => RpcReply::value(&serde_json::json!({
+                    "token": token,
+                    "expiresAt": serde_json::Value::Null,
+                })),
+                Err(error) => Err(RpcError::Failed(error.to_string())),
+            },
+            // -- device pairing -------------------------------------------
+            methods::PAIRING_STATUS => {
+                let status = self
                     .auth
-                    .start_sign_in_with(options)
+                    .pairing_status()
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                RpcReply::value(&serde_json::json!({ "url": url }))
+                RpcReply::value(&serde_json::to_value(status).unwrap_or_default())
             }
-            methods::ACCESS_TOKEN => {
-                // Local IPC only: the relay refuses it (`zeron_rpc::local_only`).
-                let (token, expires_at) = self
+            methods::PAIRING_CODE => {
+                let code = self
                     .auth
-                    .access_token_with_expiry()
-                    .await
+                    .pairing_new_code()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                RpcReply::value(&serde_json::json!({ "token": token, "expiresAt": expires_at }))
+                RpcReply::value(&serde_json::to_value(code).unwrap_or_default())
             }
-            // Local IPC, the app's token only (agents and the relay are
-            // refused before here): a fresh interactive sign-in whose ticket
-            // stays in the engine, then the deletion it allows (R16).
-            methods::STEP_UP => {
-                let url = self
-                    .auth
-                    .start_step_up()
-                    .await
-                    .map_err(|e| RpcError::Failed(e.to_string()))?;
-                RpcReply::value(&serde_json::json!({ "url": url }))
-            }
-            methods::DELETE_ACCOUNT => {
-                #[derive(Deserialize)]
-                struct P {
-                    confirm: String,
-                }
-                let p: P = parse_params(params)?;
-                // Answered, not failed: `{ok: true}`, or `{ok: false, error:
-                // <code>, message, organization?}` with a stable code
-                // ([`crate::auth::DeleteAccountError::code`]).
-                match self.auth.delete_account(&p.confirm).await {
-                    Ok(()) => RpcReply::value(&serde_json::json!({ "ok": true })),
-                    Err(error) => {
-                        let mut reply = serde_json::json!({
-                            "ok": false,
-                            "error": error.code(),
-                            "message": error.to_string(),
-                        });
-                        if let crate::auth::DeleteAccountError::Refused { organization: Some(org), .. } = &error {
-                            reply["organization"] = serde_json::json!(org);
-                        }
-                        RpcReply::value(&reply)
-                    }
-                }
-            }
-            methods::SIGN_IN_HEADLESS => {
-                let url = self.auth.start_headless_sign_in();
-                RpcReply::value(&serde_json::json!({ "url": url }))
-            }
-            methods::COMPLETE_SIGN_IN => {
+            methods::PAIRING_CLAIM => {
                 #[derive(Deserialize)]
                 struct P {
                     code: String,
                 }
                 let p: P = parse_params(params)?;
-                self.auth
-                    .complete_sign_in(&p.code)
-                    .await
-                    .map_err(|e| RpcError::Failed(e.to_string()))?;
-                RpcReply::value(&serde_json::json!({ "ok": true }))
-            }
-            methods::SIGN_OUT => {
-                self.auth.sign_out();
-                RpcReply::value(&serde_json::json!({ "ok": true }))
-            }
-            methods::LIST_ORGS => {
-                let orgs = self
+                let claim = self
                     .auth
-                    .list_orgs()
+                    .pairing_claim(&p.code)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                RpcReply::value(&serde_json::json!({ "orgs": orgs }))
+                RpcReply::value(&serde_json::to_value(claim).unwrap_or_default())
             }
-            methods::CREATE_ORG => {
-                #[derive(Deserialize)]
-                struct P {
-                    name: String,
-                }
-                let p: P = parse_params(params)?;
-                self.auth
-                    .create_org(&p.name)
+            methods::PAIRING_PENDING => {
+                let claims = self
+                    .auth
+                    .pairing_pending()
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                RpcReply::value(&serde_json::json!({ "ok": true }))
+                RpcReply::value(&serde_json::json!({ "claims": claims }))
             }
-            methods::SELECT_ORG => {
+            methods::PAIRING_APPROVE => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
                 struct P {
-                    organization_id: String,
+                    claim_id: String,
+                }
+                let p: P = parse_params(params)?;
+                let approval = self
+                    .auth
+                    .pairing_approve(&p.claim_id)
+                    .await
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&serde_json::to_value(approval).unwrap_or_default())
+            }
+            methods::PAIRING_REJECT => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P {
+                    claim_id: String,
                 }
                 let p: P = parse_params(params)?;
                 self.auth
-                    .select_org(&p.organization_id)
+                    .pairing_reject(&p.claim_id)
                     .await
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&serde_json::json!({ "ok": true }))
+            }
+            methods::PAIRING_PEERS => {
+                let peers = self
+                    .auth
+                    .pairing_peers()
+                    .await
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&serde_json::json!({ "peers": peers }))
+            }
+            methods::PAIRING_REVOKE => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P {
+                    device_id: String,
+                }
+                let p: P = parse_params(params)?;
+                let revocation = self
+                    .auth
+                    .pairing_revoke(&p.device_id)
+                    .await
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&serde_json::to_value(revocation).unwrap_or_default())
+            }
+            methods::PAIRING_UNPAIR => {
+                self.auth
+                    .pairing_unpair()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "ok": true }))
             }
@@ -4028,13 +4022,7 @@ impl RpcService for EngineRpc {
                 RpcReply::value(&serde_json::json!({ "sent": sent }))
             }
             methods::PROBE_SYNC => {
-                // Focus probes remain cheap. An explicit Retry may also allow
-                // one fresh, shared auth attempt before its cooldown expires.
-                if params.get("retry").and_then(serde_json::Value::as_bool) == Some(true)
-                    && let Some(auth) = &self.auth
-                {
-                    auth.retry_refresh();
-                }
+                // Focus probes remain cheap.
                 self.workspace.probe();
                 self.doc_host.probe_open_chats();
                 self.doc_host.probe_edge_reachability();

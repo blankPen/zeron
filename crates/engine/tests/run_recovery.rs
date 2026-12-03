@@ -831,7 +831,10 @@ fn assemble_signed_out(dir: &std::path::Path, scope: WorkspaceScope) -> EngineCo
             .expect("engine core assembles");
     core.sessions.set_ipc_port(27699);
     let mut config = AuthConfig::new("http://127.0.0.1:9", dir.join("auth"));
-    config.workos_client_id = Some("client_test".into());
+    // Pairing with an unusable data dir: the identity cannot be created, so
+    // nobody is signed in (never a synthetic dev user).
+    std::fs::write(dir.join("auth"), b"not a directory").unwrap();
+    config.pairing = true;
     let auth = Auth::new(config);
     assert!(matches!(auth.state(), AuthState::SignedOut));
     core.set_auth(auth);

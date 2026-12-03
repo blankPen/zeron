@@ -45,6 +45,7 @@ pub mod commands;
 pub mod commit_credit;
 pub mod delegation;
 pub mod orchestration;
+pub mod pairing;
 pub mod deferred;
 pub mod desktop_notify;
 pub mod device_stats;
@@ -91,9 +92,7 @@ pub mod workspace_search;
 mod worktree_settings;
 
 pub use agent_accounts::{AgentAccounts, AgentAccountsConfig};
-pub use auth::{
-    Auth, AuthConfig, AuthState, AuthUser, OrgMembership, ScreenHint, SignInOptions,
-};
+pub use auth::{Auth, AuthConfig, AuthState, AuthUser};
 pub use change_requests::{ChangeRequestCacheKey, CheckoutChangeRequests};
 pub use diff_sync::{
     CheckoutDiffSync, DiffFileTextPair, DiffSidecar, DiffSnapshot, TreeSnapshot, TurnSnapshot,
@@ -169,10 +168,8 @@ pub struct EngineConfig {
     /// Harness for doc-command runs on chats without a workspace `config` row.
     pub default_harness: HarnessId,
     /// Workspace-doc org (`ws/{orgId}` room). `None` = `$ZERON_ORG_ID` or the dev default.
-    /// In WorkOS mode the signed-in session's org wins.
+    /// A paired device's group wins over it.
     pub org_id: Option<String>,
-    /// WorkOS client id — enables real auth; `None` = dev mode (bearer = `edge_token`).
-    pub workos_client_id: Option<String>,
 }
 
 /// The assembled engine core — also constructible without the IPC server for tests
@@ -362,12 +359,10 @@ impl EngineCore {
                 desktop_notify::post_for(&data_dir, &focus, source, &title, body, session).to_owned()
             });
         }
-        if let Some(edge) = edge.as_ref() {
-            plugins.set_directory(Arc::new(plugins::keys::EdgeDirectory::new(
-                &edge.url,
-                edge.token.clone(),
-            )));
-        }
+        // No key directory: the hosted `/plugin-keys` service went with the
+        // Workers edge, and the relay has no such route yet. Plugins still
+        // verify their signatures; attribution ("Made by @name") reads as
+        // unknown until a directory exists again (`plugins/keys.rs`).
         sessions.set_plugins(plugins.clone());
         let mcp_servers = mcp_servers::McpServers::new(&profile, data_dir);
         sessions.set_mcp_servers(mcp_servers.clone());
@@ -877,40 +872,38 @@ impl Engine {
         Self { config }
     }
 
-    /// Resolve the shared dev/WorkOS auth configuration for headed and headless
-    /// modes. A clean WorkOS boot deliberately avoids probing Edge: signed-out
-    /// installations must be able to start locally without network access.
+    /// Resolve the shared auth configuration for headed and headless modes.
+    /// A clean pairing boot deliberately probes nothing: a device that is not
+    /// paired yet starts locally, without network access.
     pub async fn build_auth(config: &EngineConfig) -> Auth {
         let mut auth_config = AuthConfig::new(config.edge_url.clone(), config.data_dir.clone());
-        auth_config.workos_client_id = config.workos_client_id.clone();
-        if let Ok(base) = std::env::var("ZERON_WORKOS_API_BASE")
-            && !base.trim().is_empty()
-        {
-            auth_config.workos_api_base = base;
-        }
-        auth_config.callback_port = Some(
-            std::env::var("ZERON_CALLBACK_PORT")
-                .ok()
-                .and_then(|p| p.parse().ok())
-                .unwrap_or(27641),
-        );
+        // Device pairing (`docs/plans/2026-12-02-device-pairing.md`) is the
+        // identity: a launch pairs this device with another's code.
+        // `ZERON_PAIRING=0` still starts the dev identity, for tests.
+        auth_config.pairing = std::env::var("ZERON_PAIRING")
+            .map(|value| !matches!(value.trim(), "0" | "false" | "no"))
+            .unwrap_or(true);
         if let Some(token) = &config.edge_token {
             auth_config.dev_user_id = token.clone();
         }
         Auth::new(auth_config)
     }
 
-    /// Capture the workspace boundary once, before refresh or sign-in can mutate auth.
+    /// Capture the workspace boundary once, before a pairing change can
+    /// mutate auth.
     pub fn initial_workspace_scope(auth: &Auth) -> WorkspaceScope {
-        if !auth.workos_enabled() {
-            WorkspaceScope::Development
-        } else if auth.loaded_workos_session() && !auth.keeps_chats_local() {
-            WorkspaceScope::Synced
-        } else {
-            // Signed out, or signed in with chats kept on this device: the
-            // local profile, with no edge transports.
-            WorkspaceScope::Local
+        if auth.pairing_enabled() {
+            // A paired device syncs through the relay; until its first
+            // pairing it is an ordinary local installation (a single device
+            // still works, offline, with no group to sync). "Keep chats
+            // local" pins a paired device to the local workspace as well.
+            return if auth.state().org_id().is_some() && !auth.keeps_chats_local() {
+                WorkspaceScope::Synced
+            } else {
+                WorkspaceScope::Local
+            };
         }
+        WorkspaceScope::Development
     }
 
     /// Resolve a profile for the captured scope. A synced session without an
@@ -952,6 +945,39 @@ impl Engine {
                 let Some(org_id) = state.org_id() else {
                     return Ok(None);
                 };
+                // A paired device stores under `groups/<group>/<device>`;
+                // the legacy account modes keep `orgs/<org>/<user>/`.
+                if auth.pairing_enabled() {
+                    // A device that worked locally before pairing has its
+                    // chats in `profiles/local`; the group's store starts
+                    // empty, so the local tree is copied into the group —
+                    // a copy, and only into a store that holds nothing.
+                    match crate::profile::adopt_local_store(
+                        &config.data_dir,
+                        org_id,
+                        &user.id,
+                    ) {
+                        Ok(Some(bytes)) => {
+                            tracing::info!(
+                                group = org_id,
+                                bytes,
+                                "adopted this device's local workspace into the group"
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::warn!(
+                                error = %error,
+                                "could not adopt the local workspace into the group"
+                            );
+                        }
+                    }
+                    return Ok(Some(EngineProfile::paired(
+                        &config.data_dir,
+                        org_id,
+                        &user.id,
+                    )));
+                }
                 Ok(Some(EngineProfile::synced(
                     &config.data_dir,
                     org_id,
@@ -1045,7 +1071,13 @@ impl Engine {
         }
         let device_id = load_or_create_device_id(profile.device_root())?;
         let edge = edge_enabled.then(|| {
-            EdgeConfig::new(config.edge_url.clone(), Arc::new(auth.clone())).with_device(device_id)
+            EdgeConfig::new(config.edge_url.clone(), Arc::new(auth.clone()))
+                .with_device(device_id)
+                // The group's key seals every payload this engine sends, so
+                // the relay stores ciphertext only.
+                .with_group_key(Arc::new(crate::pairing::PairingKeySource::new(
+                    auth.pairing_shared(),
+                )))
         });
 
         let preview_org = profile.org_id().to_string();
@@ -1239,16 +1271,7 @@ impl Engine {
         let auth = Self::build_auth(&config).await;
         let mut auth_state = auth.watch_state();
         let workspace_scope = Self::initial_workspace_scope(&auth);
-        let mut profile = Self::resolve_profile(&config, &auth, workspace_scope)?;
-        let _refresh_loop = auth.spawn_refresh_loop();
-
-        // A signed-in session without an organization must finish onboarding
-        // before its profile can open. A clean signed-out install is local and never
-        // enters the terminal sign-in flow.
-        if workspace_scope == WorkspaceScope::Synced && profile.is_none() {
-            terminal_sign_in(&auth).await?;
-            profile = Self::resolve_profile(&config, &auth, workspace_scope)?;
-        }
+        let profile = Self::resolve_profile(&config, &auth, workspace_scope)?;
         let profile = profile
             .ok_or_else(|| EngineError::Other("synced workspace profile is not ready".into()))?;
 
@@ -1315,13 +1338,6 @@ impl Engine {
         tracing::info!("shutting down");
         corruption_watch.abort();
         server.abort();
-        // No token refresh mid-exchange when the next engine takes over the
-        // session file (a refresh token is single-use).
-        runtime
-            .core()
-            .auth()
-            .quiesce_refresh(std::time::Duration::from_secs(10))
-            .await;
         runtime.shutdown().await;
         Ok(())
     }
@@ -1354,18 +1370,18 @@ fn watch_store_corruption(store: PathBuf, restart: bool) -> tokio::task::JoinHan
 const STORE_DAMAGED_EXIT: i32 = 70;
 
 /// Whether a stopping engine's cut-off turns stay ended rather than revive on
-/// the next boot ([`EngineCore::shutdown`] asks): a synced engine whose
-/// account is signed out by the time it stops, whichever stop reached it
-/// first — the auth watcher, or the app's StopEngine right after its SignOut.
-/// Sign-out is the user ending the session, like a Stop. A local engine is
-/// signed out as a matter of course.
+/// the next boot ([`EngineCore::shutdown`] asks): a synced engine whose group
+/// is gone by the time it stops, whichever stop reached it first — the auth
+/// watcher, or the app's StopEngine right after its SignOut. Leaving the group
+/// is the user ending the session, like a Stop; the device identity stays. A
+/// local engine has no group as a matter of course.
 pub(crate) fn forgoes_revival(scope: WorkspaceScope, auth: &AuthState) -> bool {
-    scope == WorkspaceScope::Synced && matches!(auth, AuthState::SignedOut)
+    scope == WorkspaceScope::Synced && auth.org_id().is_none()
 }
 
 async fn wait_for_signed_out(state: &mut tokio::sync::watch::Receiver<AuthState>) {
     loop {
-        if matches!(&*state.borrow(), AuthState::SignedOut) {
+        if state.borrow().org_id().is_none() {
             return;
         }
         if state.changed().await.is_err() {
@@ -1423,165 +1439,6 @@ pub async fn serve_ipc(
     Ok(tokio::spawn(zeron_rpc::serve_ws_listener_scoped(
         listener, service, tokens,
     )))
-}
-
-/// Block until the WorkOS session is signed in AND org-scoped. On a TTY, print the
-/// headless (paste-code) sign-in URL, read the pasted `state.code` from stdin, and
-/// run workspace onboarding (create / auto-join / numbered picker). Off a TTY this
-/// errors immediately — a daemon under systemd/launchd must load the session that
-/// `zeron login` persisted, never wait on a prompt nobody can see.
-pub async fn terminal_sign_in(auth: &Auth) -> Result<(), EngineError> {
-    use std::io::IsTerminal;
-    let interactive = std::io::stdin().is_terminal();
-    let mut state_rx = auth.watch_state();
-    let mut stdin_reader: Option<tokio::task::JoinHandle<()>> = None;
-    let mut org_reader: Option<tokio::task::JoinHandle<()>> = None;
-    loop {
-        let state = state_rx.borrow().clone();
-        match state {
-            AuthState::SignedIn { user, org_id } => {
-                tracing::info!(email = %user.email, org = org_id.as_deref().unwrap_or("<none>"),
-                    "auth: session ready");
-                break;
-            }
-            AuthState::NeedsOrganization { user } => {
-                if !interactive {
-                    // No reader tasks have been spawned on this path (both spawns
-                    // are TTY-gated), so an early return leaks nothing.
-                    return Err(EngineError::Other(format!(
-                        "signed in as {} but no workspace is selected — run `zeron login` on this machine to pick one",
-                        user.email
-                    )));
-                }
-                if org_reader.is_none() {
-                    // Workspace onboarding on the TTY (old zeron's
-                    // `backend login` flow): create if none, auto-join a
-                    // single membership, numbered picker otherwise.
-                    println!("Signed in as {}.", user.email);
-                    org_reader = Some(tokio::spawn(run_org_onboarding(auth.clone())));
-                }
-            }
-            AuthState::SignedOut => {
-                if !interactive {
-                    return Err(EngineError::Other(
-                        "not signed in — run `zeron login` on this machine first".into(),
-                    ));
-                }
-                if stdin_reader.is_none() {
-                    let url = auth.start_headless_sign_in();
-                    println!("Sign in to Zeron:\n\n  {url}\n");
-                    println!("Then paste the code shown in the browser here and press enter.");
-                    let auth = auth.clone();
-                    stdin_reader = Some(tokio::spawn(async move {
-                        loop {
-                            let Some(line) = read_stdin_line().await else {
-                                return;
-                            };
-                            let pasted = line.trim();
-                            if pasted.is_empty() {
-                                continue;
-                            }
-                            match auth.complete_sign_in(pasted).await {
-                                Ok(()) => return,
-                                Err(err) => println!("Sign-in failed: {err}"),
-                            }
-                        }
-                    }));
-                }
-            }
-        }
-        if state_rx.changed().await.is_err() {
-            break;
-        }
-    }
-    if let Some(reader) = stdin_reader {
-        reader.abort();
-    }
-    if let Some(reader) = org_reader {
-        reader.abort();
-    }
-    Ok(())
-}
-
-/// One line from stdin (blocking read off the runtime). `None` = stdin closed.
-async fn read_stdin_line() -> Option<String> {
-    tokio::task::spawn_blocking(|| {
-        let mut line = String::new();
-        match std::io::stdin().read_line(&mut line) {
-            Ok(0) | Err(_) => None, // EOF / error
-            Ok(_) => Some(line),
-        }
-    })
-    .await
-    .ok()
-    .flatten()
-}
-
-/// TTY workspace onboarding for an org-less session (ports old zeron's
-/// `backend login` flow): no memberships → prompt a name and create; exactly
-/// one → auto-join; several → numbered picker. Success flips the auth state to
-/// `SignedIn`, which ends [`wait_for_sign_in`]'s wait (and aborts this task).
-async fn run_org_onboarding(auth: Auth) {
-    let orgs = match auth.list_orgs().await {
-        Ok(orgs) => orgs,
-        Err(err) => {
-            println!(
-                "Could not list workspaces ({err}) — create or select one from the Zeron UI to continue."
-            );
-            return;
-        }
-    };
-    match orgs.len() {
-        0 => {
-            println!("No workspaces yet — name your new workspace and press enter:");
-            loop {
-                let Some(line) = read_stdin_line().await else {
-                    return;
-                };
-                let name = line.trim();
-                if name.is_empty() {
-                    continue;
-                }
-                match auth.create_org(name).await {
-                    Ok(()) => return,
-                    Err(err) => println!("Creating workspace failed: {err}"),
-                }
-            }
-        }
-        1 => {
-            let only = &orgs[0];
-            println!("Joining workspace \"{}\"…", only.name);
-            if let Err(err) = auth.select_org(&only.organization_id).await {
-                println!("Joining workspace failed: {err}");
-            }
-        }
-        _ => {
-            println!("\nYour workspaces:");
-            for (index, org) in orgs.iter().enumerate() {
-                println!("  {}. {}", index + 1, org.name);
-            }
-            println!("Pick a workspace [1-{}]:", orgs.len());
-            loop {
-                let Some(line) = read_stdin_line().await else {
-                    return;
-                };
-                let choice = line
-                    .trim()
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|n| n.checked_sub(1))
-                    .and_then(|index| orgs.get(index));
-                let Some(org) = choice else {
-                    println!("Pick a workspace [1-{}]:", orgs.len());
-                    continue;
-                };
-                match auth.select_org(&org.organization_id).await {
-                    Ok(()) => return,
-                    Err(err) => println!("Joining workspace failed: {err}"),
-                }
-            }
-        }
-    }
 }
 
 /// Best-effort human name for this device's registry row.
@@ -1933,7 +1790,7 @@ mod revival_tests {
     use super::*;
 
     #[test]
-    fn only_a_signed_out_synced_engine_forgoes_revival() {
+    fn only_an_ungrouped_synced_engine_forgoes_revival() {
         assert!(forgoes_revival(
             WorkspaceScope::Synced,
             &AuthState::SignedOut
@@ -1950,9 +1807,14 @@ mod revival_tests {
                 org_id: Some("o".into()),
             }
         ));
-        assert!(!forgoes_revival(
+        // A paired device that left its group is signed in as itself but has
+        // no session left to revive.
+        assert!(forgoes_revival(
             WorkspaceScope::Synced,
-            &AuthState::NeedsOrganization { user }
+            &AuthState::SignedIn {
+                user: user.clone(),
+                org_id: None,
+            }
         ));
         for scope in [WorkspaceScope::Local, WorkspaceScope::Development] {
             assert!(!forgoes_revival(scope, &AuthState::SignedOut));

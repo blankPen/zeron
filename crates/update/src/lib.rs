@@ -3,7 +3,7 @@
 //! (its own report-only checker, the "Check for Updates…" menu item, the
 //! sidebar update strip, and the desktop install paths).
 //!
-//! Release layout (see `.github/workflows/release.yml` and `edge/src/install.sh`):
+//! Release layout (see `.github/workflows/release.yml` and `scripts/install.sh`):
 //! artifacts live in the `comet-native-releases` R2 bucket, served pre-auth at
 //! `{edge}/releases/*`. `manifest.json` carries the latest version plus a
 //! sha256 per artifact; `latest.txt` (version only) remains as the fallback for

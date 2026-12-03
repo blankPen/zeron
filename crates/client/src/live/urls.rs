@@ -1,6 +1,8 @@
-//! Edge endpoint shapes (edge/src — registry-room.ts, chat2 room, device
-//! room, auth routes). WebSocket auth rides the URL query (`?token=`) because
-//! sockets can't set headers; HTTP endpoints take a Bearer header.
+//! Room endpoint shapes. The path segment is the **group id** a paired device
+//! syncs in (`docs/plans/2026-12-02-device-pairing.md`); legacy account modes
+//! still put their organization id there, so the shape is unchanged. WebSocket
+//! auth rides the URL query (`?token=`) because sockets can't set headers;
+//! HTTP endpoints take a Bearer header.
 
 /// `http(s)://host` → `ws(s)://host` (any non-`http` scheme maps to `wss`).
 pub(crate) fn ws_base(edge: &str) -> String {
@@ -28,11 +30,11 @@ pub(crate) fn encode(value: &str) -> String {
     out
 }
 
-pub(crate) fn registry_ws(edge: &str, org_id: &str, token: &str, device_id: &str) -> String {
+pub(crate) fn registry_ws(edge: &str, group_id: &str, token: &str, device_id: &str) -> String {
     format!(
         "{}/registry/{}/ws?token={}&device={}",
         ws_base(edge),
-        encode(org_id),
+        encode(group_id),
         encode(token),
         encode(device_id)
     )
@@ -42,7 +44,7 @@ pub(crate) fn registry_ws(edge: &str, org_id: &str, token: &str, device_id: &str
 /// one that can't follow, and holds the whole account's chats on stored rows.
 pub(crate) fn registry_rows(
     edge: &str,
-    org_id: &str,
+    group_id: &str,
     device_id: &str,
     since: u64,
     relay: bool,
@@ -50,7 +52,7 @@ pub(crate) fn registry_rows(
     let mut url = format!(
         "{}/registry/{}/rows?device={}&beat=1",
         edge.trim_end_matches('/'),
-        encode(org_id),
+        encode(group_id),
         encode(device_id)
     );
     if since > 0 {
@@ -62,21 +64,21 @@ pub(crate) fn registry_rows(
     url
 }
 
-pub(crate) fn registry_push(edge: &str, org_id: &str, device_id: &str) -> String {
+pub(crate) fn registry_push(edge: &str, group_id: &str, device_id: &str) -> String {
     format!(
         "{}/registry/{}/push?device={}",
         edge.trim_end_matches('/'),
-        encode(org_id),
+        encode(group_id),
         encode(device_id)
     )
 }
 
 /// A phone's APNs registration (POST) / removal (DELETE).
-pub(crate) fn registry_push_target(edge: &str, org_id: &str, device_id: &str) -> String {
+pub(crate) fn registry_push_target(edge: &str, group_id: &str, device_id: &str) -> String {
     format!(
         "{}/registry/{}/push-target?device={}",
         edge.trim_end_matches('/'),
-        encode(org_id),
+        encode(group_id),
         encode(device_id)
     )
 }

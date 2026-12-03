@@ -12,7 +12,9 @@
 //! pending crash files exist on startup, drains its queue, shrinks buffers back
 //! to zero capacity, and exits immediately.
 //!
-//! Opt out with `ZERON_DISABLE_ERROR_REPORTING=1`. Disabled in `#[cfg(test)]`.
+//! Opt out with `ZERON_DISABLE_ERROR_REPORTING=1`; reporting is **off unless**
+//! `ZERON_TELEMETRY_URL` names a collector (the hosted edge that used to take
+//! these is gone). Disabled in `#[cfg(test)]`.
 
 use std::{
     backtrace::Backtrace,
@@ -93,12 +95,24 @@ thread_local! {
     static IN_PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Where reports go: `ZERON_TELEMETRY_URL`. Unset means none are collected.
+const TELEMETRY_URL_ENV: &str = "ZERON_TELEMETRY_URL";
+
 fn disabled() -> bool {
     cfg!(test)
+        || telemetry_url().is_none()
         || matches!(
             std::env::var("ZERON_DISABLE_ERROR_REPORTING").as_deref(),
             Ok("1" | "true" | "TRUE" | "yes")
         )
+}
+
+/// The collector's base URL, when one is configured.
+fn telemetry_url() -> Option<String> {
+    std::env::var(TELEMETRY_URL_ENV)
+        .ok()
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty())
 }
 
 fn now_ms() -> i64 {
@@ -157,7 +171,9 @@ pub fn init() {
     if REPORTER.get().is_some() {
         return;
     }
-    let edge_url = crate::auth::endpoint().edge;
+    let Some(edge_url) = telemetry_url() else {
+        return;
+    };
     let data_dir = crate::engine::data_dir();
     let install_id = load_or_create_install_id(data_dir.as_deref());
     let spool_dir = data_dir.map(|d| d.join("crash-reports"));

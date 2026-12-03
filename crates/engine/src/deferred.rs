@@ -118,7 +118,6 @@ pub struct DeferredEngine {
     pub profile_is_resolved: bool,
     /// The assembled runtime, once there is one.
     pub runtime: Arc<Mutex<Option<EngineRuntime>>>,
-    pub refresh_task: JoinHandle<()>,
     state_tx: Option<watch::Sender<DeferredState>>,
     state: watch::Receiver<DeferredState>,
     assembled: Arc<OnceCell<Arc<dyn RpcService>>>,
@@ -133,7 +132,6 @@ impl DeferredEngine {
         let initial_profile = Engine::resolve_profile(config, &auth, workspace_scope)?;
         let profile_is_resolved = initial_profile.is_some();
         let engine_info = Engine::engine_info(config, workspace_scope)?;
-        let refresh_task = auth.spawn_refresh_loop();
         let (state_tx, state) = watch::channel(if profile_is_resolved {
             DeferredState::Waiting
         } else {
@@ -153,7 +151,6 @@ impl DeferredEngine {
             workspace_scope,
             profile_is_resolved,
             runtime: Arc::new(Mutex::new(None)),
-            refresh_task,
             state_tx: Some(state_tx),
             state,
             assembled,

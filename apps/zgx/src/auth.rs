@@ -1,45 +1,35 @@
-//! Zeron's account, for the scripts: the engine's session (src/engine),
-//! signed into through the system browser (the hosted sign-in, which makes
-//! an account or signs into one), and the calls setup makes as it (a
-//! username, and the onboarding pages finished).
+//! Zeron's identity, for the scripts: the engine's session (src/engine) and
+//! the calls setup makes as it (a username, and the onboarding pages
+//! finished).
 //!
-//! The engine owns the session, as it does for the shipping app: it builds
-//! the sign-in, catches the browser's return on its loopback, keeps the
-//! session (`session.json` in its data dir) and refreshes it. Everything
-//! that works as the account — sync and the agents' logins — is the
-//! engine's, so this app holds no session of its own: one sign-in, one
-//! account. Here:
+//! **Device pairing is the identity** (`docs/plans/2026-12-02-device-pairing.md`):
+//! the engine keeps this device's own key, and pairing joins a group; the
+//! scripts show this device's code or enter another's (`account.pairing_*`).
+//! A pairing device is signed in as itself from its first run; `paired` says
+//! whether it is in a group, and setup waits for that.
+//!
+//! An engine that still runs accounts keeps the browser way in (legacy): it
+//! builds the sign-in, catches the browser's return on its loopback, keeps
+//! the session and refreshes it (`account.sign_in`/`account.cancel`).
+//!
+//! The engine owns all of it, so this app holds no session of its own. Here:
 //!   - `account` follows the engine's `AuthStatus`;
-//!   - signing in asks the engine for the sign-in page (`SignIn`, opening on
-//!     making an account or on signing in), opens it, and waits for the
-//!     engine's session to arrive; signing out is the engine's `SignOut`;
-//!   - the edge calls the engine doesn't make (username, onboarding) carry
-//!     the engine's bearer (`AccessToken`, local IPC only),
-//!     kept until it nears its end. It never reaches scripts: they see the
-//!     account (`ui.shared("account")`) and call what needs it by name
-//!     (`ui.call("account.claim_username", "mara")`).
+//!   - a few calls the engine doesn't make carry the engine's bearer
+//!     (`AccessToken`, local IPC only). They target the relay's address; the
+//!     hosted edge that used to answer them is gone (`/auth/me`, usernames and
+//!     onboarding already read as unavailable there).
 //!
-//! The engine's edge, sign-in client and loopback port come from here (the
-//! engine this app starts is given them, src/engine/manager.rs).
-//!
-//! Zeron.app's beta (the `beta` feature) is production's only: edge.zeron.sh,
-//! its client and port 27641 (the only loopback production's WorkOS client
-//! accepts, shared with Zeron.app). It has no staging built in, and the
-//! variables below do nothing in it.
-//!
-//! Development builds are staging's by default, production one variable
-//! away:
-//!   ZERON_ZGX_ENV=production       edge.zeron.sh, its client, port 27641
-//!   ZERON_ZGX_EDGE=<url>           the edge (https://staging.zeron.sh)
-//!   ZERON_ZGX_WORKOS_CLIENT=<id>   the sign-in client
-//!   ZERON_ZGX_CALLBACK_PORT=<n>    the loopback port that client redirects to
-//!   ZERON_ZGX_PRIVATE_SIGNIN=1     sign in in a private Chrome window (no
-//!                                  browser session picks the account)
+//! The relay is configurable: `ZERON_RELAY_URL` (`ZERON_ZGX_EDGE` and
+//! `ZERON_EDGE_URL` still work as aliases), else `http://127.0.0.1:27641`.
+//! Zeron.app's beta and a development build differ only in which engine they
+//! start, not in which server they talk to.
 //!
 //! What scripts see, `account`:
 //!   { state = "restoring" | "signed_out" | "waiting" | "signed_in",
 //!     user = { id, email, first_name }?, failure = why the last sign-in
-//!     didn't finish?, env = "staging" | "production" | "custom" }
+//!     didn't finish?, env = "staging" | "production" | "custom",
+//!     pairing = this engine pairs devices instead of accounts,
+//!     paired = it is in a group }
 //! and call, each rejecting with an outcome word as its `message`:
 //!   account.sign_in(kind)        the user; cancelled, timed_out
 //!                                ("create" opens on a new account, asked
@@ -75,15 +65,11 @@ use crate::engine::{self, rpc::Watch};
 #[cfg(not(feature = "beta"))]
 const STAGING: Env = Env {
     name: "staging",
-    edge: "https://staging.zeron.sh",
-    client: "client_01KWD0E9SYPV2WE4QN9TP9DP0W",
-    port: 27642,
+    relay: zeron_cli::DEFAULT_RELAY_URL,
 };
 const PRODUCTION: Env = Env {
     name: "production",
-    edge: "https://edge.zeron.sh",
-    client: "client_01KWD0EAKZKD50YCQJNYSRE4BY",
-    port: 27641,
+    relay: zeron_cli::DEFAULT_RELAY_URL,
 };
 
 /// How long the browser has to come back (the engine forgets a sign-in
@@ -101,58 +87,62 @@ type Outcome = &'static str;
 
 struct Env {
     name: &'static str,
-    edge: &'static str,
-    client: &'static str,
-    port: u16,
+    relay: &'static str,
 }
 
-/// Where the account lives: the edge, the sign-in client and the loopback
-/// port it redirects to. The engine is started with them.
+/// Where the relay lives. The hosted Workers edge is gone: the app talks to
+/// the self-hosted relay, whose address is configurable.
+///
+///   ZERON_RELAY_URL   the relay's base URL (http://127.0.0.1:27641)
+///   ZERON_ZGX_EDGE    the variable this app used before the relay
 pub struct Endpoint {
     pub name: &'static str,
-    pub edge: String,
-    pub client: String,
-    pub port: u16,
+    pub relay: String,
 }
 
 pub fn endpoint() -> Endpoint {
-    endpoint_with(|key| std::env::var(key).ok().filter(|v: &String| !v.trim().is_empty()))
+    endpoint_with(
+        |key| std::env::var(key).ok().filter(|v: &String| !v.trim().is_empty()),
+        zeron_cli::relay_url_file(&zeron_cli::paths::data_dir()),
+    )
 }
 
-/// The beta's: production's, whatever the environment says. Nothing
-/// of staging's is built into it (`STAGING` isn't), and no variable reaches
-/// another edge, client or port.
-#[cfg(feature = "beta")]
-fn endpoint_with(_var: impl Fn(&str) -> Option<String>) -> Endpoint {
-    production()
-}
-
-/// A development build's: staging's by default, or as the variables say.
-#[cfg(not(feature = "beta"))]
-fn endpoint_with(var: impl Fn(&str) -> Option<String>) -> Endpoint {
-    let base = match var("ZERON_ZGX_ENV").as_deref() {
-        Some("production" | "prod") => &PRODUCTION,
-        _ => &STAGING,
-    };
-    let edge = var("ZERON_ZGX_EDGE");
-    let client = var("ZERON_ZGX_WORKOS_CLIENT");
-    let port = var("ZERON_ZGX_CALLBACK_PORT").and_then(|p| p.parse().ok());
-    let custom = edge.is_some() || client.is_some() || port.is_some();
+/// The base address (staging's in a development build) and the relay's own:
+/// `ZERON_RELAY_URL`, the app's former `ZERON_ZGX_EDGE`, or the legacy
+/// `ZERON_EDGE_URL`, then `<data dir>/relay-url` (a launch from Finder has no
+/// environment), else the base's.
+fn endpoint_with(var: impl Fn(&str) -> Option<String>, file: Option<String>) -> Endpoint {
+    let base = base_env(&var);
+    let relay = var("ZERON_RELAY_URL")
+        .or_else(|| var("ZERON_ZGX_EDGE"))
+        .or_else(|| var("ZERON_EDGE_URL"))
+        .or(file);
     Endpoint {
-        name: if custom { "custom" } else { base.name },
-        edge: edge.unwrap_or_else(|| base.edge.into()).trim_end_matches('/').into(),
-        client: client.unwrap_or_else(|| base.client.into()),
-        port: port.unwrap_or(base.port),
+        name: if relay.is_some() { "custom" } else { base.name },
+        relay: relay.unwrap_or_else(|| base.relay.into()).trim_end_matches('/').into(),
     }
 }
 
-/// Production's edge, sign-in client and loopback port.
+/// The build's base: development builds default to staging's identity,
+/// beta builds to production's, and either may be named by `ZERON_ZGX_ENV`.
+#[cfg(not(feature = "beta"))]
+fn base_env(var: &impl Fn(&str) -> Option<String>) -> &'static Env {
+    match var("ZERON_ZGX_ENV").as_deref() {
+        Some("production" | "prod") => &PRODUCTION,
+        _ => &STAGING,
+    }
+}
+
+#[cfg(feature = "beta")]
+fn base_env(_var: &impl Fn(&str) -> Option<String>) -> &'static Env {
+    &PRODUCTION
+}
+
+/// Production's endpoint (the relay's default address).
 pub fn production() -> Endpoint {
     Endpoint {
         name: PRODUCTION.name,
-        edge: PRODUCTION.edge.into(),
-        client: PRODUCTION.client.into(),
-        port: PRODUCTION.port,
+        relay: PRODUCTION.relay.into(),
     }
 }
 
@@ -160,38 +150,70 @@ pub fn production() -> Endpoint {
 mod endpoint_tests {
     use super::*;
 
-    /// Every variable that picks an edge, set to staging's.
-    fn staging_vars(key: &str) -> Option<String> {
+    /// A variable set to the relay's own name for it.
+    fn relay_vars(key: &str) -> Option<String> {
         match key {
             "ZERON_ZGX_ENV" => Some("staging".into()),
-            "ZERON_ZGX_EDGE" => Some("https://staging.zeron.sh".into()),
-            "ZERON_ZGX_WORKOS_CLIENT" => Some("client_01KWD0E9SYPV2WE4QN9TP9DP0W".into()),
-            "ZERON_ZGX_CALLBACK_PORT" => Some("27642".into()),
+            "ZERON_RELAY_URL" => Some("https://relay.example".into()),
             _ => None,
         }
     }
 
-    #[cfg(feature = "beta")]
     #[test]
-    fn a_beta_build_is_production_only() {
-        for vars in [staging_vars as fn(&str) -> Option<String>, |_: &str| None] {
-            let at = endpoint_with(vars);
-            assert_eq!(
-                (at.name, at.edge.as_str(), at.client.as_str(), at.port),
-                ("production", "https://edge.zeron.sh", "client_01KWD0EAKZKD50YCQJNYSRE4BY", 27641)
-            );
-        }
-        assert_eq!(endpoint().edge, "https://edge.zeron.sh");
+    fn without_an_override_the_relay_is_the_default() {
+        let at = endpoint_with(|_| None, None);
+        assert_eq!(at.relay, zeron_cli::DEFAULT_RELAY_URL);
+        assert_eq!(zeron_cli::DEFAULT_RELAY_URL, "http://127.0.0.1:27641");
+    }
+
+    #[test]
+    fn a_configured_relay_is_custom_and_trimmed() {
+        let at = endpoint_with(relay_vars, None);
+        assert_eq!((at.name, at.relay.as_str()), ("custom", "https://relay.example"));
+        let slashed = endpoint_with(|key| (key == "ZERON_RELAY_URL").then(|| "https://relay.example/".into()), None);
+        assert_eq!(slashed.relay, "https://relay.example");
+    }
+
+    #[test]
+    fn the_data_dir_file_serves_a_launch_from_finder() {
+        let at = endpoint_with(|_| None, Some("https://relay.example".into()));
+        assert_eq!((at.name, at.relay.as_str()), ("custom", "https://relay.example"));
+        // The environment wins over the file.
+        let at = endpoint_with(relay_vars, Some("https://from-file.example".into()));
+        assert_eq!(at.relay, "https://relay.example");
+    }
+
+    #[test]
+    fn the_app_s_former_variable_and_the_legacy_one_still_work() {
+        let former = endpoint_with(|key| (key == "ZERON_ZGX_EDGE").then(|| "https://relay.example".into()), None);
+        assert_eq!(former.relay, "https://relay.example");
+        let legacy = endpoint_with(|key| (key == "ZERON_EDGE_URL").then(|| "https://relay.example".into()), None);
+        assert_eq!(legacy.relay, "https://relay.example");
+        // The canonical one wins over both.
+        let both = endpoint_with(
+            |key| match key {
+                "ZERON_RELAY_URL" => Some("https://new.example".into()),
+                "ZERON_ZGX_EDGE" | "ZERON_EDGE_URL" => Some("https://old.example".into()),
+                _ => None,
+            },
+            None,
+        );
+        assert_eq!(both.relay, "https://new.example");
     }
 
     #[cfg(not(feature = "beta"))]
     #[test]
     fn a_development_build_is_staging_unless_told() {
-        let at = endpoint_with(|_| None);
-        assert_eq!((at.name, at.edge.as_str(), at.port), ("staging", STAGING.edge, STAGING.port));
-        let at = endpoint_with(|key| (key == "ZERON_ZGX_ENV").then(|| "production".into()));
-        assert_eq!((at.name, at.edge.as_str(), at.port), ("production", PRODUCTION.edge, PRODUCTION.port));
-        assert_eq!(endpoint_with(staging_vars).name, "custom");
+        assert_eq!(endpoint_with(|_| None, None).name, STAGING.name);
+        let at = endpoint_with(|key| (key == "ZERON_ZGX_ENV").then(|| "production".into()), None);
+        assert_eq!(at.name, PRODUCTION.name);
+    }
+
+    #[cfg(feature = "beta")]
+    #[test]
+    fn a_beta_build_is_production_unless_a_relay_is_named() {
+        assert_eq!(endpoint_with(|_| None, None).name, PRODUCTION.name);
+        assert_eq!(endpoint_with(relay_vars, None).name, "custom");
     }
 }
 
@@ -367,6 +389,42 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         };
         { let allowed = crate::plugins::preview::refuse("account.onboarded"); async move { allowed?; a.onboarded(ids).await.map_err(String::from) } }
     });
+    // Pairing identity (`docs/plans/2026-12-02-device-pairing.md`): the way in
+    // and the way back, in place of the browser. The engine owns every step;
+    // the scripts show what it answers.
+    let a = auth.clone();
+    host.async_action("account.pairing_status", move |_| {
+        let a = a.clone();
+        { let allowed = crate::plugins::preview::refuse("account.pairing_status"); async move { allowed?; a.pairing("PairingStatus", json!({})).await.map_err(String::from) } }
+    });
+    let a = auth.clone();
+    host.async_action("account.pairing_code", move |_| {
+        let a = a.clone();
+        { let allowed = crate::plugins::preview::refuse("account.pairing_code"); async move { allowed?; a.pairing("PairingCode", json!({})).await.map_err(String::from) } }
+    });
+    let a = auth.clone();
+    host.async_action("account.pairing_claim", move |code| {
+        let a = a.clone();
+        let code = text(&code);
+        { let allowed = crate::plugins::preview::refuse("account.pairing_claim"); async move { allowed?; a.pairing("PairingClaim", json!({ "code": code })).await.map_err(String::from) } }
+    });
+    let a = auth.clone();
+    host.async_action("account.pairing_pending", move |_| {
+        let a = a.clone();
+        { let allowed = crate::plugins::preview::refuse("account.pairing_pending"); async move { allowed?; a.pairing("PairingPending", json!({})).await.map_err(String::from) } }
+    });
+    let a = auth.clone();
+    host.async_action("account.pairing_approve", move |claim_id| {
+        let a = a.clone();
+        let claim_id = text(&claim_id);
+        { let allowed = crate::plugins::preview::refuse("account.pairing_approve"); async move { allowed?; a.pairing("PairingApprove", json!({ "claimId": claim_id })).await.map_err(String::from) } }
+    });
+    let a = auth.clone();
+    host.async_action("account.pairing_reject", move |claim_id| {
+        let a = a.clone();
+        let claim_id = text(&claim_id);
+        { let allowed = crate::plugins::preview::refuse("account.pairing_reject"); async move { allowed?; a.pairing("PairingReject", json!({ "claimId": claim_id })).await.map_err(String::from) } }
+    });
 }
 
 /// A call to the edge as the account, for the host's other calls (Settings'
@@ -396,7 +454,7 @@ pub(crate) async fn edge_bytes(method: &'static str, path: String, bytes: Vec<u8
 /// in skips the intro.
 pub fn session_exists() -> bool {
     let account = endpoint();
-    engine::manager::Config::from_env(&account.edge, &account.client, account.port)
+    engine::manager::Config::from_env(&account.relay)
         .is_ok_and(|config| config.data_dir.join("session.json").is_file())
 }
 
@@ -409,8 +467,8 @@ impl Auth {
     fn new() -> Self {
         let endpoint = endpoint();
         eprintln!(
-            "zeron-zgx: account: {} ({}, callback port {}), kept by the engine",
-            endpoint.name, endpoint.edge, endpoint.port
+            "zeron-zgx: account: {} (relay {}), kept by the engine",
+            endpoint.name, endpoint.relay
         );
         Self {
             endpoint,
@@ -436,6 +494,7 @@ impl Auth {
             Session::Unknown if !self.gave_up.get() => "restoring",
             _ => "signed_out",
         };
+        let paired = matches!(&*session, Session::SignedIn { org: Some(_), .. });
         let user = match &*session {
             Session::SignedIn { user, .. } => Value::record([
                 ("id", Value::from(user.id.as_str())),
@@ -449,7 +508,25 @@ impl Auth {
             ("user", user),
             ("failure", self.failure.get().map_or(Value::Nil, Value::from)),
             ("env", Value::from(self.endpoint.name)),
+            // Pairing identity (`docs/plans/2026-12-02-device-pairing.md`):
+            // scripts show the pairing way in instead of the browser when the
+            // engine runs one.
+            ("pairing", Value::Bool(self.pairing_mode())),
+            // In a group: the pairing step is done. A pairing device is
+            // signed in as itself from its first run, so this is what tells
+            // setup it may move on.
+            ("paired", Value::Bool(paired)),
         ])
+    }
+
+    /// Whether this installation runs the engine in pairing mode: its device
+    /// identity is in the data dir (`device.json`, mode 0600), which an engine
+    /// on accounts never creates. Read from disk because the mode is the
+    /// engine's, not this app's, and asking it over IPC costs a round trip
+    /// before the engine may be up.
+    fn pairing_mode(&self) -> bool {
+        engine::manager::Config::from_env(&self.endpoint.relay)
+        .is_ok_and(|config| config.data_dir.join("device.json").is_file())
     }
 
     fn publish(&self) {
@@ -618,6 +695,18 @@ impl Auth {
         self.publish();
     }
 
+    /// One of the engine's pairing calls (`docs/plans/2026-12-02-device-pairing.md`),
+    /// as the scripts' `account.pairing_*` actions.
+    async fn pairing(&self, method: &'static str, params: Json) -> Result<Value, Outcome> {
+        match engine::get().call(method, params).await {
+            Ok(reply) => Ok(Value::from_json(&reply.to_string()).unwrap_or(Value::Nil)),
+            Err(error) => {
+                eprintln!("zeron-zgx: account: {method} didn't answer: {error}");
+                Err(engine::outcome(&error))
+            }
+        }
+    }
+
     /// Signed out: the engine's session ended (the engine forgets it), as
     /// asked here.
     async fn sign_out(&self) {
@@ -666,7 +755,7 @@ impl Auth {
         path: String,
         body: Option<Json>,
     ) -> Result<(u16, Json), Outcome> {
-        let url = format!("{}{path}", self.endpoint.edge);
+        let url = format!("{}{path}", self.endpoint.relay);
         for attempt in 0..2 {
             let bearer = self.bearer().await?;
             let (url, body) = (url.clone(), body.clone());
@@ -694,7 +783,7 @@ impl Auth {
         bytes: Vec<u8>,
         content_type: &'static str,
     ) -> Result<(u16, Json), Outcome> {
-        let url = format!("{}{path}", self.endpoint.edge);
+        let url = format!("{}{path}", self.endpoint.relay);
         let bytes = std::sync::Arc::new(bytes);
         for attempt in 0..2 {
             let bearer = self.bearer().await?;

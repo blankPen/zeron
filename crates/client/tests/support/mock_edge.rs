@@ -953,7 +953,7 @@ fn relay_error(code: &str) -> Vec<u8> {
     json!({ "error": code }).to_string().into_bytes()
 }
 
-/// DeviceRoom semantics (edge/src/device-room.ts), as in zeron-rpc's fake.
+/// DeviceRoom semantics (relay/src/device-room.ts), as in zeron-rpc's fake.
 async fn serve_relay(ws: Ws, device: String, query: HashMap<String, String>, shared: Arc<Shared>) {
     use zeron_rpc::device_room::{
         CLIENT_CLOSED, CLIENT_GONE, HOST_CLOSED, HOST_OFFLINE, RELAY_KIND,

@@ -38,7 +38,7 @@ pub const TTL: Duration = Duration::from_secs(6 * 60 * 60);
 /// After a failed fetch, wait this long before the next try.
 const RETRY: Duration = Duration::from_secs(30 * 60);
 const TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_EDGE: &str = "https://edge.zeron.sh";
+const DEFAULT_EDGE: &str = "http://127.0.0.1:27641";
 
 // ── format ──────────────────────────────────────────────────────────────
 
@@ -413,9 +413,11 @@ pub struct HostedModels {
 }
 
 impl HostedModels {
-    /// For the engine's own edge (`ZERON_EDGE_URL`, production's when unset).
+    /// For the engine's own endpoint (`ZERON_RELAY_URL`). The hosted list
+    /// lives on zeron.sh and is off for every self-hosted relay.
     pub fn for_engine(data_dir: &Path) -> Arc<Self> {
-        let edge = std::env::var("ZERON_EDGE_URL")
+        let edge = std::env::var("ZERON_RELAY_URL")
+            .or_else(|_| std::env::var("ZERON_EDGE_URL"))
             .ok()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_EDGE.into());

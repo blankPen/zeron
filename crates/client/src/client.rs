@@ -681,7 +681,10 @@ impl Client {
                     } else {
                         format!("{user_id}@{org_id}")
                     }),
-                    Credentials::Demo(_) => None,
+                    // A paired device has no long-lived bearer: crash uploads
+                    // dial unauthenticated (the relay answers 401) rather than
+                    // minting a token this early in startup.
+                    Credentials::Paired { .. } | Credentials::Demo(_) => None,
                 };
                 crate::crash::maybe_spawn_startup_upload(
                     inner.config.data_dir.clone(),
@@ -747,7 +750,7 @@ impl Client {
     }
 
     pub fn org_id(&self) -> &str {
-        self.inner.credentials.org_id()
+        self.inner.credentials.group_id()
     }
 
     /// Stop every background task (sign-out). Snapshots stay readable.
@@ -1456,7 +1459,7 @@ impl Client {
         };
         let url = crate::live::urls::registry_push_target(
             &live.edge,
-            self.inner.credentials.org_id(),
+            self.inner.credentials.group_id(),
             &self.inner.config.device_id,
         );
         let token_value = self.inner.tokens.bearer().await?;
@@ -1488,7 +1491,7 @@ impl Client {
         };
         let url = crate::live::urls::registry_push_target(
             &live.edge,
-            self.inner.credentials.org_id(),
+            self.inner.credentials.group_id(),
             &self.inner.config.device_id,
         );
         let token_value = self.inner.tokens.bearer().await?;

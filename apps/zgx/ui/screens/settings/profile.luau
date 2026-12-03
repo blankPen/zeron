@@ -2,8 +2,7 @@
 -- and your username (the name plugins credit). Your name is the account's
 -- (`PATCH /auth/me`), your title and your photo the edge's
 -- (`PATCH /auth/me {title}`, `PUT /auth/me/photo`: a square you place in a
--- picture of yours, shown everywhere your face is). Deleting the account is
--- the last row, behind typing your address. Under who you are, your
+-- picture of yours, shown everywhere your face is). Under who you are, your
 -- account: whom you're signed in as, the computers your sessions sync
 -- across, and signing out (out of plugins' reach: it ends the engine's
 -- session and opens setup again). Settings' old Account page is this one
@@ -32,7 +31,6 @@ search.index(M.ID, ui.t("settings.profile.title"), ui.t("settings.profile.terms"
 	{ key = "devices", title = ui.t("settings.profile.devices.label"), terms = ui.t("settings.profile.devices.terms") },
 	{ key = "signing_keys", title = ui.t("settings.profile.keys.label"), terms = ui.t("settings.profile.keys.terms") },
 	{ key = "sign_out", title = ui.t("settings.profile.sign_out.label"), terms = ui.t("settings.profile.sign_out.terms") },
-	{ key = "delete_account", title = ui.t("settings.profile.delete.label"), terms = ui.t("settings.profile.delete.terms") },
 })
 
 local toast = require("@ds/toast")
@@ -307,48 +305,6 @@ local function cropper(): Node
 	}
 end
 
--- Deleting the account: the dialog's word to type is your address.
-local deleting = ui.state("settings_deleting_account", false)
-local delete_busy = ui.state("settings_delete_busy", false)
--- Waiting for you to sign in again in the browser: only just after
--- signing in can the account be deleted (no agent on this Mac can).
-local delete_signing_in = ui.state("settings_delete_signing_in", false)
-local function delete_account(email: string)
-	if delete_busy:peek() then
-		return
-	end
-	delete_busy:set(true)
-	store.delete_account(email, function(word: string?)
-		delete_signing_in:set(false)
-		if word == "cancelled" then
-			-- (Closed while signing in: you stopped it; nothing to say.)
-			delete_busy:set(false)
-			return
-		end
-		if word then
-			delete_busy:set(false)
-			deleting:set(false)
-			toast_failed(ui.t("settings.profile.delete.failed"):get(), store.says(word))
-			return
-		end
-		-- Gone: signed out here too, and setup opens again.
-		auth.sign_out(function()
-			store.forget()
-			delete_busy:set(false)
-			deleting:set(false)
-			host.invoke("app.onboard")
-		end)
-	end, function()
-		delete_signing_in:set(true)
-	end)
-end
--- Closed while waiting for that sign-in (Cancel, Escape): stop waiting.
-ui.effect(function()
-	if not deleting:get() and delete_signing_in:peek() then
-		store.cancel_delete()
-	end
-end)
-
 -- Your photo's address now ("" none): the profile's, else the one kept.
 local function photo(): string
 	local me = store.me:get()
@@ -578,8 +534,6 @@ function M.view(): Node
 						"sign_out",
 						ds.Settings.Section {
 							ds.Settings.Group {
-								-- (One child: the Group rules between its children, and Delete
-								-- account brings its own.)
 								ui.column {
 									w_full = true,
 									ds.Settings.Row {
@@ -597,24 +551,6 @@ function M.view(): Node
 											end
 										end,
 									},
-									search.anchor("delete_account", ui.column {
-										w_full = true,
-										ds.Settings.Rule(),
-										ds.Settings.Row {
-											label = function(): string
-												return if delete_busy:get()
-													then ui.t("settings.profile.delete.busy"):get()
-													else ui.t("settings.profile.delete.label"):get()
-											end,
-											description = ui.t("settings.profile.delete.description"),
-											danger = true,
-											on_click = function()
-												if not delete_busy:peek() then
-													deleting:set(true)
-												end
-											end,
-										},
-									}),
 								},
 							},
 						}
@@ -636,55 +572,6 @@ function M.view(): Node
 			confirm = { label = ui.t("settings.profile.crop.confirm"), keep_open = true, on_click = use_photo },
 			cropper(),
 		},
-		-- (The word to type is your address: a new dialog for another
-		-- account, the one swap.)
-		ui.presence(function(): string
-			local me = store.me:get()
-			local u = auth.user:get()
-			return (me and me.email) or (u and u.email) or ""
-		end, function(email: string): Node
-			return ds.Dialog {
-				open = deleting,
-				title = ui.t("settings.profile.delete.confirm_title"),
-				body = ui.t("settings.profile.delete.confirm_body"),
-				tone = "danger",
-				size = "md",
-				confirm_text = email,
-				confirm = {
-					label = ui.t("settings.profile.delete.label"),
-					keep_open = true,
-					busy = function(): boolean
-						return delete_busy:get()
-					end,
-					on_click = function()
-						delete_account(email)
-					end,
-				},
-				-- Signing in again, in the browser, before it goes.
-				ui.show(
-					delete_signing_in,
-					ui.column {
-						w_full = true,
-						gap = "$space.1",
-						ui.text {
-							ui.t("settings.profile.delete.step_up.title"),
-							text_size = "$font.size.md",
-							line_height = 20,
-							weight = "$font.weight.medium",
-							color = "$text.primary",
-							wrap = true,
-						},
-						ui.text {
-							ui.t("settings.profile.delete.step_up.body"),
-							text_size = "$font.size.sm",
-							line_height = "$font.line.sm",
-							color = "$text.secondary",
-							wrap = true,
-						},
-					}
-				),
-			}
-		end),
 	}
 end
 

@@ -17,7 +17,6 @@ use zeron_rpc::{connect_ipc, connect_ws, memory_client, methods};
 fn config(
     data_dir: &std::path::Path,
     edge_url: String,
-    workos_client_id: Option<&str>,
     edge_token: Option<&str>,
 ) -> EngineConfig {
     EngineConfig {
@@ -27,7 +26,6 @@ fn config(
         ipc_port: 0,
         default_harness: HarnessId::Mock,
         org_id: None,
-        workos_client_id: workos_client_id.map(str::to_string),
     }
 }
 
@@ -263,22 +261,39 @@ async fn wait_until(mut check: impl FnMut() -> bool, message: &str) {
     panic!("{message}");
 }
 
+/// The state an approval leaves behind: this device is in `group`. Written
+/// before the engine boots, exactly as [`zeron_engine::pairing::Pairing`]
+/// persists it.
+fn pair_with(dir: &std::path::Path, group: &str) {
+    std::fs::write(
+        dir.join("pairing.json"),
+        format!(
+            r#"{{"groupId":"{group}","groupKey":"{}"}}"#,
+            "11".repeat(32)
+        ),
+    )
+    .unwrap();
+}
+
+const GROUP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 #[tokio::test]
-async fn signed_out_workos_boot_serves_local_data_without_dev_identity() {
+async fn an_unpaired_device_serves_local_data_without_a_group() {
     let dir = tempfile::tempdir().unwrap();
     let config = config(
         dir.path(),
         "http://127.0.0.1:1".into(),
-        Some("client_test"),
         None,
     );
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
         .unwrap()
-        .expect("local profile is ready without auth");
+        .expect("local profile is ready without a group");
 
     assert_eq!(scope, WorkspaceScope::Local);
+    assert!(auth.pairing_enabled(), "pairing is the identity");
+    assert!(dir.path().join("device.json").is_file());
     let runtime = Engine::assemble_runtime(&config, auth, profile)
         .await
         .unwrap();
@@ -303,10 +318,10 @@ async fn signed_out_workos_boot_serves_local_data_without_dev_identity() {
 }
 
 #[tokio::test]
-async fn clean_local_auth_construction_does_not_probe_edge_health() {
+async fn clean_pairing_auth_construction_does_not_probe_edge_health() {
     let dir = tempfile::tempdir().unwrap();
     let (edge_url, requests, edge_task) = rejecting_edge().await;
-    let config = config(dir.path(), edge_url, Some("client_test"), None);
+    let config = config(dir.path(), edge_url, None);
 
     let auth = Engine::build_auth(&config).await;
 
@@ -322,7 +337,7 @@ async fn clean_local_auth_construction_does_not_probe_edge_health() {
 async fn local_runtime_checks_public_releases_without_starting_edge_links() {
     let dir = tempfile::tempdir().unwrap();
     let (edge_url, requests, edge_task) = rejecting_edge().await;
-    let config = config(dir.path(), edge_url, Some("client_test"), None);
+    let config = config(dir.path(), edge_url, None);
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
@@ -360,54 +375,42 @@ async fn local_runtime_checks_public_releases_without_starting_edge_links() {
 }
 
 #[tokio::test]
-async fn revoked_captured_session_stays_on_its_synced_cache() {
+async fn a_paired_device_stays_on_its_group_cache_when_the_relay_refuses() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("session.json"),
-        r#"{"refreshToken":"dead","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
-    )
-    .unwrap();
-    let (edge_url, requests, edge_task) = rejecting_edge().await;
-    let config = config(dir.path(), edge_url, Some("client_test"), None);
+    pair_with(dir.path(), GROUP);
+    let (edge_url, _requests, edge_task) = rejecting_edge().await;
+    let config = config(dir.path(), edge_url, None);
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
         .unwrap()
-        .expect("persisted org resolves before refresh");
+        .expect("the group resolves before any network call");
 
-    assert!(auth.loaded_workos_session());
     assert_eq!(scope, WorkspaceScope::Synced);
+    let device = auth.user_id().expect("device identity");
+    assert_eq!(auth.state().org_id(), Some(GROUP));
     let runtime = Engine::assemble_runtime(&config, auth.clone(), profile)
         .await
         .unwrap();
 
-    // Revocation is detected by the background session probe — assembly no
-    // longer blocks on the network round trip — so the SignedOut transition
-    // lands shortly after assembly, not during it.
-    for _ in 0..200 {
-        if auth.state() == AuthState::SignedOut {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    assert_eq!(auth.state(), AuthState::SignedOut);
-    assert!(auth.loaded_workos_session());
+    // The relay refusing this device does not sign it out: the identity is
+    // local, and the group's data stays the workspace.
+    assert!(auth.state().is_signed_in());
     assert_eq!(runtime.workspace_scope(), WorkspaceScope::Synced);
-    assert!(dir.path().join("orgs/org_1/user_1").is_dir());
+    assert!(dir.path().join("groups").join(GROUP).join(&device).is_dir());
     assert!(!dir.path().join("profiles/local").exists());
-    assert!(requests.load(Ordering::SeqCst) >= 1);
+    assert!(
+        runtime.core().links().is_some(),
+        "peer routing must recover without restarting the app"
+    );
     runtime.shutdown().await;
     edge_task.abort();
 }
 
 #[tokio::test]
-async fn signed_in_with_chats_kept_local_opens_the_local_workspace_offline() {
+async fn a_paired_device_that_keeps_chats_local_opens_the_local_workspace() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("session.json"),
-        r#"{"refreshToken":"dead","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
-    )
-    .unwrap();
+    pair_with(dir.path(), GROUP);
     zeron_proto::set_keep_chats_local(dir.path(), true).unwrap();
     // An edge that refuses everything and notes each request's line.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -430,12 +433,12 @@ async fn signed_in_with_chats_kept_local_opens_the_local_workspace_offline() {
             });
         }
     });
-    let config = config(dir.path(), edge_url, Some("client_test"), None);
+    let config = config(dir.path(), edge_url, None);
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
 
-    // Signed in, but the workspace is the local one.
-    assert!(auth.loaded_workos_session());
+    // Paired, but the workspace is the local one.
+    assert!(auth.state().is_signed_in());
     assert!(auth.keeps_chats_local());
     assert_eq!(scope, WorkspaceScope::Local);
     let profile = Engine::resolve_profile(&config, &auth, scope)
@@ -446,52 +449,41 @@ async fn signed_in_with_chats_kept_local_opens_the_local_workspace_offline() {
         .unwrap();
     assert_eq!(runtime.workspace_scope(), WorkspaceScope::Local);
     assert!(dir.path().join("profiles/local").is_dir());
-    assert!(!dir.path().join("orgs").exists());
+    assert!(!dir.path().join("groups").join(GROUP).exists());
 
-    // No rooms: the only requests are the sign-in's own refresh and the
-    // public release checks a local workspace makes signed out too.
+    // No rooms: the only requests are the public release checks a local
+    // workspace makes unpaired too.
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     for line in requests.lock().unwrap().iter() {
         assert!(
-            line.starts_with("POST /auth/refresh ") || line.starts_with("GET /releases/"),
+            line.starts_with("GET /releases/"),
             "a local workspace reached the edge: {line}"
         );
     }
     runtime.shutdown().await;
     edge_task.abort();
 
-    // Turned off, a saved session opens the synced workspace again. (The
-    // refusing edge revoked the first one, so it's saved afresh.)
-    std::fs::write(
-        dir.path().join("session.json"),
-        r#"{"refreshToken":"dead","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
-    )
-    .unwrap();
+    // Turned off, the same group opens the synced workspace again.
     zeron_proto::set_keep_chats_local(dir.path(), false).unwrap();
-    let synced = self::config(dir.path(), "http://127.0.0.1:9".into(), Some("client_test"), None);
+    let synced = self::config(dir.path(), "http://127.0.0.1:9".into(), None);
     let auth = Engine::build_auth(&synced).await;
     assert_eq!(Engine::initial_workspace_scope(&auth), WorkspaceScope::Synced);
 }
 
 #[tokio::test]
-async fn transient_refresh_failure_keeps_synced_recovery_supervisors_alive() {
+async fn a_paired_device_keeps_its_supervisors_when_the_relay_is_unreachable() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("session.json"),
-        r#"{"refreshToken":"still-valid","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
-    )
-    .unwrap();
+    pair_with(dir.path(), GROUP);
     let config = config(
         dir.path(),
         "http://127.0.0.1:1".into(),
-        Some("client_test"),
         None,
     );
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
         .unwrap()
-        .expect("persisted org resolves while Edge is unavailable");
+        .expect("the group resolves while the relay is unavailable");
 
     let runtime = Engine::assemble_runtime(&config, auth.clone(), profile)
         .await
@@ -500,7 +492,7 @@ async fn transient_refresh_failure_keeps_synced_recovery_supervisors_alive() {
     assert_eq!(scope, WorkspaceScope::Synced);
     assert!(
         auth.state().is_signed_in(),
-        "network errors are not revocation"
+        "an unreachable relay is not a group change"
     );
     assert!(
         runtime.core().links().is_some(),
@@ -518,11 +510,8 @@ async fn workspace_recovers_from_an_unreachable_edge_without_restarting() {
     let edge = DaemonEdge::start().await;
     edge.offline.store(true, Ordering::SeqCst);
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("session.json"),
-        r#"{"refreshToken":"still-valid","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
-    ).unwrap();
-    let config = config(dir.path(), edge.url.clone(), Some("client_test"), None);
+    pair_with(dir.path(), GROUP);
+    let config = config(dir.path(), edge.url.clone(), None);
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
@@ -531,14 +520,9 @@ async fn workspace_recovers_from_an_unreachable_edge_without_restarting() {
     let runtime = Engine::assemble_runtime(&config, auth.clone(), profile)
         .await
         .unwrap();
-    let refresh_loop = auth.spawn_refresh_loop();
-    assert!(matches!(
-        auth.access_token().await,
-        Err(zeron_rpc::TokenError::TemporarilyUnavailable(_))
-    ));
     wait_until(
         || runtime.core().workspace.sync_status().is_some(),
-        "temporary token failure must not retire the registry supervisor",
+        "an offline relay must not retire the registry supervisor",
     )
     .await;
 
@@ -556,33 +540,33 @@ async fn workspace_recovers_from_an_unreachable_edge_without_restarting() {
     )
     .await;
     assert!(auth.state().is_signed_in());
-    assert!(dir.path().join("session.json").exists());
+    assert!(dir.path().join("pairing.json").exists());
     assert_eq!(scope, WorkspaceScope::Synced);
-    refresh_loop.abort();
     runtime.shutdown().await;
 }
 
 #[tokio::test]
-async fn development_without_an_explicit_bearer_stays_offline() {
+async fn an_unpaired_device_stays_offline() {
     let dir = tempfile::tempdir().unwrap();
     let (edge_url, requests, edge_task) = rejecting_edge().await;
-    let config = config(dir.path(), edge_url, None, None);
+    let config = config(dir.path(), edge_url, None);
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
         .unwrap()
-        .expect("development profile is ready");
+        .expect("local profile is ready");
 
-    assert_eq!(scope, WorkspaceScope::Development);
-    assert_eq!(auth.access_token().await.as_deref(), Ok("dev-user"));
+    assert_eq!(scope, WorkspaceScope::Local);
+    assert!(auth.state().is_signed_in(), "the device is its own identity");
+    assert!(auth.access_token().await.is_ok(), "a local relay JWT");
     let runtime = Engine::assemble_runtime(&config, auth, profile)
         .await
         .unwrap();
 
-    assert_eq!(runtime.workspace_scope(), WorkspaceScope::Development);
+    assert_eq!(runtime.workspace_scope(), WorkspaceScope::Local);
     assert!(
         runtime.core().links().is_none(),
-        "the synthetic dev identity must not enable Edge"
+        "an ungrouped device must not enable the relay"
     );
     assert_eq!(requests.load(Ordering::SeqCst), 0);
     runtime.shutdown().await;
@@ -590,27 +574,28 @@ async fn development_without_an_explicit_bearer_stays_offline() {
 }
 
 #[tokio::test]
-async fn explicit_dev_bearer_keeps_online_routing_enabled() {
+async fn a_paired_device_keeps_peer_routing_enabled() {
     let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), GROUP);
     let config = config(
         dir.path(),
         "http://127.0.0.1:1".into(),
         None,
-        Some("dev-user@dev-org"),
     );
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
         .unwrap()
-        .expect("development profile is ready");
+        .expect("the group profile is ready");
+    let device = auth.user_id().expect("device identity");
 
     let runtime = Engine::assemble_runtime(&config, auth, profile)
         .await
         .unwrap();
 
-    assert_eq!(runtime.workspace_scope(), WorkspaceScope::Development);
+    assert_eq!(runtime.workspace_scope(), WorkspaceScope::Synced);
     assert!(runtime.core().links().is_some());
-    assert!(dir.path().join("orgs/dev-org/dev-user").is_dir());
+    assert!(dir.path().join("groups").join(GROUP).join(&device).is_dir());
     runtime.shutdown().await;
 }
 
@@ -624,7 +609,6 @@ async fn headless_stop_rpc_drains_the_daemon_and_releases_ipc() {
     let mut engine_config = config(
         dir.path(),
         "http://127.0.0.1:1".into(),
-        Some("client_test"),
         None,
     );
     engine_config.ipc_port = port;
@@ -684,17 +668,13 @@ async fn headless_stop_rpc_drains_the_daemon_and_releases_ipc() {
 #[tokio::test]
 async fn headless_sign_out_closes_joined_edge_rooms_and_stops_daemon() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("session.json"),
-        r#"{"refreshToken":"still-valid","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
-    )
-    .unwrap();
+    pair_with(dir.path(), GROUP);
     let edge = DaemonEdge::start().await;
     let port = {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         listener.local_addr().unwrap().port()
     };
-    let mut engine_config = config(dir.path(), edge.url.clone(), Some("client_test"), None);
+    let mut engine_config = config(dir.path(), edge.url.clone(), None);
     engine_config.ipc_port = port;
     let daemon = tokio::spawn(Engine::new(engine_config).run());
 
@@ -750,13 +730,14 @@ async fn headless_sign_out_closes_joined_edge_rooms_and_stops_daemon() {
 #[tokio::test]
 async fn online_runtime_shutdown_stops_edge_workers_and_retires_the_graph() {
     let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), GROUP);
     let (edge_url, requests, edge_task) = rejecting_edge().await;
-    let config = config(dir.path(), edge_url, None, Some("dev-user@dev-org"));
+    let config = config(dir.path(), edge_url, None);
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
         .unwrap()
-        .expect("development profile is ready");
+        .expect("the group profile is ready");
 
     let runtime = Engine::assemble_runtime(&config, auth, profile)
         .await

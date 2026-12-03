@@ -7,7 +7,7 @@
 //! (its id the agent's, `claude-code`) keeps them for the account, per-field
 //! LWW like every row: the person's devices write them, and every Cloud
 //! machine reads them (the room shows Cloud runners this kind, never lets
-//! them write it: edge/src/registry-runner.ts). A field never written is no
+//! them write it: the retired edge's `registry-runner.ts`). A field never written is no
 //! choice, and the machine runs the agent as it would anywhere.
 
 use super::*;
@@ -25,7 +25,7 @@ pub enum CloudAgentChoice {
 }
 
 impl CloudAgentChoice {
-    /// Its field on the row (edge/src/registry-core.ts validates these).
+    /// Its field on the row (relay/src/registry-core.ts validates these).
     pub fn field(self) -> &'static str {
         match self {
             Self::NativeSubagents => "nativeSubagents",

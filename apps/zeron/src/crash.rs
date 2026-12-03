@@ -95,6 +95,10 @@ fn reporting_disabled() -> bool {
     if cfg!(test) {
         return true;
     }
+    // The collector the hosted edge used to be is gone: reporting is opt-in.
+    if telemetry_url().is_none() {
+        return true;
+    }
     matches!(
         std::env::var("ZERON_DISABLE_ERROR_REPORTING")
             .ok()
@@ -102,6 +106,14 @@ fn reporting_disabled() -> bool {
             .map(str::trim),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
     )
+}
+
+/// Where reports go: `ZERON_TELEMETRY_URL`. Unset means none are collected.
+fn telemetry_url() -> Option<String> {
+    std::env::var("ZERON_TELEMETRY_URL")
+        .ok()
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty())
 }
 
 /// Where this crash came from: an engine, or a Cloud machine (a machine the
