@@ -89,6 +89,31 @@ spaces, and any case so a pasted code works. If typed entry is required after
 all, the code format — not the relay — is what has to change (for example, a
 device-signed short handle whose key is published out of band).
 
+### Try it locally
+
+Two devices on one machine — the second one needs no interface at all:
+
+```bash
+# A: the app, in development mode (the script builds the engine itself)
+ZERON_RELAY_URL=http://<relay> scripts/staging-app.sh
+
+# B: an engine of its own, with its own data dir
+export ZERON_DATA_DIR=/tmp/zeron-b ZERON_IPC_PORT=27655
+export ZERON_RELAY_URL=http://<relay>
+zeron login      # paste the code A shows; it waits for A's approval
+zeron headless   # it stays in the group, so A can reach its data
+```
+
+A: Settings → Devices → "Show code" (a QR to scan, the words to copy), then
+approve the claim. B pastes the code and waits.
+
+Without clicking anything, the whole exchange over a relay:
+
+```bash
+cargo test -p zeron-engine --test pairing_relay                            # a local relay
+ZERON_PAIRING_E2E_RELAY=http://<relay> cargo test -p zeron-engine --test pairing_relay
+```
+
 ## Goal
 
 Two (or more) devices pair without any account:
