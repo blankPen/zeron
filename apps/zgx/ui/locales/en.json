@@ -1729,6 +1729,19 @@
       "failed": "Pairing didn't work",
       "try_later": "Try again in a moment."
     },
+    "relay": {
+      "title": "Relay",
+      "description": "The relay this device syncs through. The address is kept in the engine's data folder, so a launch without a shell finds it too.",
+      "current": "Relay in use",
+      "address": "Relay address",
+      "save": "Use this address",
+      "failed": "That address cannot be used",
+      "invalid": "It must be an http or https address, with a host.",
+      "saved": "Saved",
+      "saved_detail": "The engine reconnects to the new address.",
+      "from_env": "An environment variable names the relay, so this setting isn't used.",
+      "from_default": "No address is set: the local relay's default is used."
+    },
     "projects": {
       "title": "Projects",
       "description": "The folders your sessions work in, on each of your devices.",

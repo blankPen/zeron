@@ -25,7 +25,7 @@ use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 
 pub use env::{
     DEFAULT_IPC_PORT, DEFAULT_RELAY_URL, RELAY_FILE, ipc_port_from, ipc_port_from_env, relay_url_file,
-    relay_url_from, relay_url_from_env,
+    relay_url_for, relay_url_from, relay_url_from_env,
 };
 pub use logging::{
     ErrorLogRecord, RotatingLog, init_logging, long_running_setup, open_log_file,

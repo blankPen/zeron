@@ -115,6 +115,16 @@ impl Config {
     pub fn follows_bundle(&self) -> bool {
         self.managed
     }
+
+    /// The relay this engine syncs through, now: the launch's environment
+    /// wins, then the address Settings keeps in this engine's data dir, then
+    /// the one this app resolved at launch.
+    ///
+    /// Read when the engine starts, not before: Settings may change the
+    /// address, and the engine that starts after that follows it.
+    pub fn relay(&self) -> String {
+        zeron_cli::relay_url_for(&self.data_dir, &self.edge)
+    }
 }
 
 /// Which build `bin` is (`zeron-engine --build-id`), if it says; an engine
@@ -135,6 +145,29 @@ pub fn started_build(config: &Config) -> Option<String> {
     let id = std::fs::read_to_string(config.data_dir.join(STARTED)).ok()?;
     let id = id.trim();
     (!id.is_empty()).then(|| id.to_owned())
+}
+
+/// A development build's engine's data dir: its own, never production's.
+pub fn staging_data_dir(var: impl Fn(&str) -> Option<String>, home: &Path) -> PathBuf {
+    var("ZERON_ZGX_ENGINE_DATA")
+        .map(|dir| expand(&dir, home))
+        .unwrap_or_else(|| home.join(STAGING_DATA))
+}
+
+/// The data dir the engine for this launch would use, without building a
+/// config: the app asks for it while it builds one (the relay's address is
+/// kept there, and asking the engine for it would ask for itself).
+pub fn data_dir_now() -> PathBuf {
+    let var = |key: &str| std::env::var(key).ok().filter(|v: &String| !v.trim().is_empty());
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    if BETA {
+        zeron_cli::paths::resolve_data_dir(|key| match key {
+            "HOME" => Some(home.as_os_str().to_owned()),
+            key => var(key).map(Into::into),
+        })
+    } else {
+        staging_data_dir(var, &home)
+    }
 }
 
 impl Config {
@@ -201,9 +234,7 @@ impl Config {
                 .map_err(|_| format!("ZERON_ZGX_ENGINE_PORT `{raw}` isn't a port"))?,
             None => STAGING_PORT,
         };
-        let data_dir = var("ZERON_ZGX_ENGINE_DATA")
-            .map(|dir| expand(&dir, home))
-            .unwrap_or_else(|| home.join(STAGING_DATA));
+        let data_dir = staging_data_dir(&var, home);
         if var("ZERON_ZGX_ENGINE_PRODUCTION").as_deref() != Some("1") {
             if PRODUCTION_PORTS.contains(&port) {
                 return Err(format!("port {port} is the production engine's (ZERON_ZGX_ENGINE_PRODUCTION=1 to use it anyway)"));
@@ -353,7 +384,7 @@ fn spawn(config: &Config, bin: &Path) -> std::io::Result<()> {
     command
         .env("ZERON_DATA_DIR", &config.data_dir)
         .env("ZERON_IPC_PORT", config.port.to_string())
-        .env("ZERON_EDGE_URL", &config.edge)
+        .env("ZERON_EDGE_URL", &config.relay())
         // Device pairing (docs/plans/2026-12-02-device-pairing.md) is the
         // identity this app starts the engine in: setup pairs this device
         // with another's code. `ZERON_ZGX_PAIRING=0` still asks for the old

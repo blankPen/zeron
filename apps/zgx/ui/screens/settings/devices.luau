@@ -20,6 +20,7 @@ local locale = require("@ds/locale")
 local toast = require("@ds/toast")
 local status = require("@ds/status")
 local sessions = require("@account/sessions")
+local host = require("@app/screens/settings/host")
 local search = require("@app/screens/settings/search")
 local rename = require("@app/screens/settings/rename_row")
 
@@ -793,6 +794,135 @@ function M.pairing_section(): Node
 	}
 end
 
+-- ── The relay's address ───────────────────────────────────────────────────
+--
+-- The relay this installation syncs through. Settings keeps it in the
+-- engine's data dir (`relay-url`), where a launch from Finder finds it too,
+-- so the address outlives the app and the engine reads the same one.
+local relay_url = ui.state("settings_relay_url", "")
+local relay_source = ui.state("settings_relay_source", "")
+local relay_edit = ui.state("settings_relay_edit", "")
+local relay_error = ui.state("settings_relay_error", "")
+local relay_busy = ui.state("settings_relay_busy", false)
+local relay_loaded = ui.state("settings_relay_loaded", false)
+local relay_saved = ui.state("settings_relay_saved", false)
+
+local function relay_read()
+	host.call("settings.relay.get", {}):after(function(answer: any)
+		ui.batch(function()
+			relay_url:set(answer.url or "")
+			relay_source:set(answer.source or "")
+			-- The field starts with the address in use; a change the user
+			-- makes is never overwritten by a later read.
+			if not relay_loaded:get() then
+				relay_edit:set(answer.url or "")
+				relay_loaded:set(true)
+			end
+		end)
+	end, function() end)
+end
+
+local function relay_save()
+	if relay_busy:get() then
+		return
+	end
+	relay_busy:set(true)
+	relay_error:set("")
+	relay_saved:set(false)
+	host.call("settings.relay.set", { url = relay_edit:peek() }):after(function(answer: any)
+		ui.batch(function()
+			relay_busy:set(false)
+			relay_url:set(answer.url or relay_edit:peek())
+			relay_source:set(answer.source or "file")
+			relay_saved:set(true)
+		end)
+	end, function(err: any)
+		relay_busy:set(false)
+		local word = if type(err) == "table" or type(err) == "userdata" then err.message else err
+		word = tostring(word or "")
+		-- The host says what is wrong in its own word ("invalid"); the page
+		-- says it in the reader's.
+		if word == "invalid" then
+			word = ui.t("settings.relay.invalid"):get()
+		end
+		relay_error:set(if word ~= "" then word else ui.t("settings.relay.failed"):get())
+	end)
+end
+
+-- The section: the address in use, and the one to use.
+function M.relay_section(): Node
+	local busy = function(): boolean
+		return relay_busy:get()
+	end
+	return ds.Settings.Section {
+		title = ui.t("settings.relay.title"),
+		description = ui.t("settings.relay.description"),
+		ds.Settings.Group {
+			ds.Settings.Row {
+				icon = "remote-server",
+				label = ui.t("settings.relay.current"),
+				description = function(): string
+					return relay_url:get()
+				end,
+				truncate = true,
+			},
+			ds.Settings.Row {
+				icon = "keyboard",
+				label = ui.t("settings.relay.address"),
+				description = function(): string
+					if relay_source:get() == "env" then
+						return ui.t("settings.relay.from_env"):get()
+					end
+					if relay_source:get() == "default" then
+						return ui.t("settings.relay.from_default"):get()
+					end
+					return ""
+				end,
+				stacked = true,
+				control = ui.column {
+					w_full = true,
+					gap = "$space.2",
+					ds.TextField {
+						value = relay_edit,
+						name = ui.t("settings.relay.address"),
+						placeholder = "https://relay.example.com",
+						w_full = true,
+						disabled = busy,
+						on_commit = function(text: string)
+							relay_edit:set(text)
+						end,
+					},
+					ds.Button {
+						ui.t("settings.relay.save"),
+						size = "sm",
+						tone = "primary",
+						disabled = busy,
+						on_click = relay_save,
+					},
+				},
+			},
+		},
+		ui.show(function(): boolean
+			return relay_error:get() ~= ""
+		end, ds.Callout {
+			tone = "danger",
+			title = ui.t("settings.relay.failed"),
+			body = function(): string
+				return relay_error:get()
+			end,
+		}),
+		ui.show(function(): boolean
+			return relay_saved:get()
+		end, ds.Callout {
+			tone = "success",
+			title = ui.t("settings.relay.saved"),
+			body = function(): string
+				return ui.t("settings.relay.saved_detail"):get()
+			end,
+		}),
+	}
+end
+
 function M.view(): Node
 	local list = ui.computed(function(): { sessions.Device }
 		return sessions.computers(sessions.devices:get())
@@ -817,6 +947,8 @@ function M.view(): Node
 		pairing_refresh()
 		return true
 	end)
+	-- The relay's address, once when the page opens.
+	ui.on_mount(relay_read)
 	return ui.column {
 		w_full = true,
 		items = "center",
@@ -826,6 +958,7 @@ function M.view(): Node
 			ui.show(function(): boolean
 				return pairing_shown:get()
 			end, M.pairing_section()),
+			M.relay_section(),
 			search.anchor(
 				"devices",
 				ds.Settings.Section {

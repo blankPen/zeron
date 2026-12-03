@@ -38,6 +38,9 @@ local photo_word = ui.state("settings_stub_photo_word", "ok")
 -- The last square a photo was cut at, for a test to read.
 local last_crop = ui.state("settings_stub_last_crop", {} :: any)
 local photo_n = 0
+-- The relay's address, as Settings keeps it.
+local relay_url = "http://127.0.0.1:27641"
+local relay_source = "default"
 
 local function log(entry: string)
 	calls:push(entry)
@@ -166,6 +169,21 @@ local answers: { [string]: (arg: any) -> any } = {
 			end
 		end
 		return settled(true)
+	end,
+	-- The relay's address (Settings → Devices): the stub keeps it in a
+	-- variable, the way the app keeps it in the engine's data dir.
+	["settings.relay.get"] = function()
+		return settled({ url = relay_url, source = relay_source })
+	end,
+	["settings.relay.set"] = function(arg: any)
+		local url = tostring(arg.url or "")
+		log(`settings.relay.set:{url}`)
+		if string.sub(url, 1, 7) ~= "http://" and string.sub(url, 1, 8) ~= "https://" then
+			return settled(nil, "invalid")
+		end
+		relay_url = url
+		relay_source = "file"
+		return settled({ url = relay_url, source = relay_source })
 	end,
 	["settings.engine"] = function(arg: any)
 		local m = arg.method
