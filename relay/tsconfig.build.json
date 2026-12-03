@@ -1,0 +1,17 @@
+{
+  // The npm package ships compiled JavaScript: Node refuses to strip types for
+  // files under `node_modules`, so a published `.ts` bin cannot run after
+  // `npm i -g`. `rewriteRelativeImportExtensions` turns the sources' `./x.ts`
+  // specifiers into `./x.js` in `dist/`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": ".",
+    "rewriteRelativeImportExtensions": true,
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": ["src/**/*.ts", "bin/**/*.ts"],
+  "exclude": ["test/**/*.ts"]
+}

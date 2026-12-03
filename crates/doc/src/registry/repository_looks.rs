@@ -223,7 +223,7 @@ impl RegistryDoc {
 mod tests {
     use super::*;
 
-    /// The room's `ID_RE` (edge/src/registry-core.ts).
+    /// The room's `ID_RE` (relay/src/registry-core.ts).
     #[test]
     fn a_look_row_id_is_always_one_the_room_accepts() {
         let id = look_row_id("commit:abc:apps/my web/é");

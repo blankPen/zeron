@@ -46,6 +46,11 @@ local STEPS: { [state.Step]: () -> Node } = {
 			end
 		end)
 		local hidden = ui.computed(function(): boolean
+			-- A pairing installation is signed in as itself from its first
+			-- run; its Sign in stands until it is in a group (or skipped).
+			if auth.pairing:get() then
+				return arrived:get() and auth.paired:get()
+			end
 			local s = auth.state:get()
 			local shown_once = signin_seen:get() or s == "signed_out" or s == "waiting" or not arrived:get()
 			return not shown_once and (s == "restoring" or s == "signed_in")
@@ -107,9 +112,18 @@ return function(): Node
 		if skipped or auth.state:get() ~= "signed_in" or not arrived:get() then
 			return
 		end
+		-- A pairing installation is signed in as itself before it pairs;
+		-- setup waits for the group.
+		if auth.pairing:get() and not auth.paired:get() then
+			return
+		end
 		skipped = true
 		ui.after(0, function()
 			if state.step:peek() ~= "signin" then
+				return
+			end
+			if auth.pairing:get() then
+				actions.paired()
 				return
 			end
 			local s = state.signin:peek()

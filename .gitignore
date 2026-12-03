@@ -8,11 +8,13 @@
 .env.local
 node_modules
 .wrangler
+# The self-hosted relay's local database.
+relay/*.sqlite
+relay/*.sqlite-*
+# Compiled JavaScript for the npm package (`npm run build`).
+relay/dist/
 build/
-edge/dist/
 apps/admin-web/dist/
-# the card and admin pages' static files, copied in by edge scripts
-edge/public/
 .agents
 .claude
 CLAUDE.md

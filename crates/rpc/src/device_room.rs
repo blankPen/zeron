@@ -3,7 +3,7 @@
 //! full RPC surface through the relay), and the **client link** (dialing another device's
 //! relay and speaking ordinary [`RpcClient`] RPC over it).
 //!
-//! Frame encoding (must stay byte-identical to `edge/src/device-room.ts`):
+//! Frame encoding (must stay byte-identical to `relay/src/device-room.ts`):
 //! `uleb128(header_len) ‖ UTF-8 JSON header ‖ payload`, header `{s, k, to?, from?}`.
 //! - client → DO: the DO stamps `from = connId` and forwards to the host socket;
 //! - host → DO: must carry `to = connId`; the DO strips routing keys and delivers;
@@ -68,7 +68,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Text `"ping"` keepalive — answered by the DO's hibernation-safe auto-response
-/// pair (`edge/src/device-room.ts`) without waking it.
+/// pair (`relay/src/device-room.ts`) without waking it.
 ///
 /// 10s, not 30: a laptop's uplink (corporate proxy, VPN split-tunnel extension,
 /// consumer NAT) can reap an idle flow well inside a minute, and a keepalive
@@ -83,7 +83,7 @@ const PING_INTERVAL: Duration = Duration::from_secs(10);
 /// write error. 25s tolerates one lost pong (pings at +10/+20) before ruling
 /// the socket dead; the old 40s left sends wedged for most of a minute after
 /// an unnoticed drop. Must stay well under the relay's own host-liveness
-/// window (`HOST_LIVENESS_MS`, edge/src/device-room.ts) so a host replaces
+/// window (`HOST_LIVENESS_MS`, relay/src/device-room.ts) so a host replaces
 /// its dead socket before the relay gives up on the device.
 const SILENCE_LEASE: Duration = Duration::from_secs(25);
 /// App-level end-to-end liveness for the CLIENT link. The transport lease
@@ -1406,7 +1406,7 @@ impl LinkCache {
 }
 
 // ---------------------------------------------------------------------------
-// Codec tests — vectors ported from edge/src/device-frame.test.ts
+// Codec tests — vectors ported from the retired edge's `device-frame.test.ts` (now `relay/test/device-room.test.ts`)
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]

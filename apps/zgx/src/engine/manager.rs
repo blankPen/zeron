@@ -8,13 +8,12 @@
 //! detached with `ZERON_MANAGED_ENGINE` and the bundle as `ZERON_APP`, its
 //! data in `ZERON_DATA_DIR` or ~/.zeron (crates/cli's paths), on
 //! `ZERON_IPC_PORT` or 27654. One already serving that port is used as it is
-//! (the shipping app's, before this one was installed). It signs in against
-//! production only (src/auth.rs), and a staging engine (port 27871,
-//! ~/.zeron-staging) or any other edge is refused. No more devices, no other
-//! data: the same engine as before the beta. When the bundle is replaced by a
-//! newer one, the engine restarts into it by itself once nothing runs
-//! (crates/update `SupersededRestart`, weighing the bundle's
-//! `ZeronEngineVersion`).
+//! (the shipping app's, before this one was installed). It talks to the
+//! configured relay (src/auth.rs), and a staging engine (port 27871,
+//! ~/.zeron-staging) is refused. No more devices, no other data: the same
+//! engine as before the beta. When the bundle is replaced by a newer one, the
+//! engine restarts into it by itself once nothing runs (crates/update
+//! `SupersededRestart`, weighing the bundle's `ZeronEngineVersion`).
 //!
 //! **Development builds** work through a staging engine: the one at
 //! `ZERON_ZGX_ENGINE_PORT` (27871) with its data in `ZERON_ZGX_ENGINE_DATA`
@@ -22,8 +21,8 @@
 //! is used as it is; otherwise this app starts `zeron-engine`
 //! (`ZERON_ZGX_ENGINE_BIN`, or this checkout's `target/debug/zeron-engine`:
 //! `cargo build -p zeron --bin zeron-engine` at the repository's root)
-//! against the same edge and sign-in client as `src/auth.rs`'s, detached, so
-//! it outlives the app as the shipping app's engine does.
+//! against the same relay as `src/auth.rs`'s, detached, so it outlives the
+//! app as the shipping app's engine does.
 //!
 //!   ZERON_ZGX_ENGINE_PORT=<n>     the engine's IPC port (27871)
 //!   ZERON_ZGX_ENGINE_DATA=<dir>   its data dir (~/.zeron-staging)
@@ -88,10 +87,9 @@ pub struct Config {
     bin: Option<PathBuf>,
     home: Option<PathBuf>,
     spawn: bool,
-    /// What the engine signs in against: `src/auth.rs`'s.
+    /// What the engine syncs through: the self-hosted relay's address
+    /// (`src/auth.rs`'s endpoint).
     edge: String,
-    client: String,
-    callback_port: u16,
     /// Zeron.app's engine, managed as Zeron.app manages it (the beta): its
     /// bundle's, started through crates/launch; it restarts into a newer
     /// bundle by itself.
@@ -140,13 +138,12 @@ pub fn started_build(config: &Config) -> Option<String> {
 }
 
 impl Config {
-    /// From the environment, for the account's edge, sign-in client and
-    /// callback port.
-    pub fn from_env(edge: &str, client: &str, callback_port: u16) -> Result<Self, Refusal> {
+    /// From the environment, for the relay's address.
+    pub fn from_env(edge: &str) -> Result<Self, Refusal> {
         let var = |key: &str| std::env::var(key).ok().filter(|v: &String| !v.trim().is_empty());
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let exe = std::env::current_exe().ok();
-        Self::from_vars(var, &home, exe.as_deref(), edge, client, callback_port)
+        Self::from_vars(var, &home, exe.as_deref(), edge)
     }
 
     fn from_vars(
@@ -154,13 +151,11 @@ impl Config {
         home: &Path,
         exe: Option<&Path>,
         edge: &str,
-        client: &str,
-        callback_port: u16,
     ) -> Result<Self, Refusal> {
         if BETA {
-            Self::zeron_app(var, home, exe, edge, client, callback_port)
+            Self::zeron_app(var, home, exe, edge)
         } else {
-            Self::staging(var, home, edge, client, callback_port)
+            Self::staging(var, home, edge)
         }
     }
 
@@ -170,13 +165,7 @@ impl Config {
         home: &Path,
         exe: Option<&Path>,
         edge: &str,
-        client: &str,
-        callback_port: u16,
     ) -> Result<Self, Refusal> {
-        let production = crate::auth::production();
-        if (edge, client, callback_port) != (production.edge.as_str(), production.client.as_str(), production.port) {
-            return Err(format!("{edge} isn't production's edge and sign-in"));
-        }
         let port = zeron_cli::ipc_port_from(var("ZERON_IPC_PORT").as_deref());
         let data_dir = zeron_cli::paths::resolve_data_dir(|key| match key {
             "HOME" => Some(home.as_os_str().to_owned()),
@@ -195,8 +184,6 @@ impl Config {
             home: None,
             spawn: true,
             edge: edge.into(),
-            client: client.into(),
-            callback_port,
             managed: true,
         })
     }
@@ -206,8 +193,6 @@ impl Config {
         var: impl Fn(&str) -> Option<String>,
         home: &Path,
         edge: &str,
-        client: &str,
-        callback_port: u16,
     ) -> Result<Self, Refusal> {
         let port = match var("ZERON_ZGX_ENGINE_PORT") {
             Some(raw) => raw
@@ -239,8 +224,6 @@ impl Config {
             home: var("ZERON_ZGX_ENGINE_HOME").map(|dir| expand(&dir, home)),
             spawn: var("ZERON_ZGX_ENGINE_SPAWN").as_deref() != Some("0"),
             edge: edge.into(),
-            client: client.into(),
-            callback_port,
             managed: false,
         })
     }
@@ -348,7 +331,6 @@ fn launch(config: &Config) -> std::io::Result<()> {
             data_dir: config.data_dir.clone(),
             ipc_port: config.port,
             edge_url: config.edge.clone(),
-            workos_client_id: Some(config.client.clone()),
             edge_token: None,
             org_id: None,
         },
@@ -372,8 +354,14 @@ fn spawn(config: &Config, bin: &Path) -> std::io::Result<()> {
         .env("ZERON_DATA_DIR", &config.data_dir)
         .env("ZERON_IPC_PORT", config.port.to_string())
         .env("ZERON_EDGE_URL", &config.edge)
-        .env("ZERON_WORKOS_CLIENT_ID", &config.client)
-        .env("ZERON_CALLBACK_PORT", config.callback_port.to_string())
+        // Device pairing (docs/plans/2026-12-02-device-pairing.md) is the
+        // identity this app starts the engine in: setup pairs this device
+        // with another's code. `ZERON_ZGX_PAIRING=0` still asks for the old
+        // browser sign-in, until the WorkOS layer is deleted.
+        .env(
+            "ZERON_PAIRING",
+            std::env::var("ZERON_ZGX_PAIRING").unwrap_or_else(|_| "1".into()),
+        )
         // Not the shipping app's: no app to open from a banner.
         .env_remove("ZERON_APP")
         // Nor a chat's (this app run from a Zeron terminal): an engine that
@@ -434,14 +422,11 @@ mod tests {
 
     fn config_of(vars: &[(&str, &str)], home: &Path, exe: Option<&Path>, edge: &str) -> Result<Config, Refusal> {
         let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let prod = crate::auth::production();
         Config::from_vars(
             move |key| vars.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()),
             home,
             exe,
             edge,
-            &prod.client,
-            prod.port,
         )
     }
 
@@ -505,19 +490,18 @@ mod tests {
         std::fs::write(macos.join("Zeron Engine"), "").unwrap();
         let home = Path::new("/Users/someone");
         let prod = crate::auth::production();
-        let beta = config_of(&[], home, Some(&exe), &prod.edge).unwrap();
+        let beta = config_of(&[], home, Some(&exe), &prod.relay).unwrap();
         assert_eq!((beta.port, beta.data_dir.clone()), (27654, home.join(".zeron")));
         assert_eq!(beta.startable(), Some(macos.join("Zeron Engine").as_path()));
-        assert_eq!((beta.edge.as_str(), beta.client.as_str(), beta.callback_port), (prod.edge.as_str(), prod.client.as_str(), 27641));
+        assert_eq!(beta.edge.as_str(), prod.relay.as_str());
         assert!(beta.follows_bundle());
         // As Zeron.app: ZERON_DATA_DIR and ZERON_IPC_PORT move it; the
         // development variables don't.
-        let moved = config_of(&[("ZERON_DATA_DIR", "/tmp/z"), ("ZERON_IPC_PORT", "27700"), ("ZERON_ZGX_ENGINE_PORT", "1")], home, Some(&exe), &prod.edge).unwrap();
+        let moved = config_of(&[("ZERON_DATA_DIR", "/tmp/z"), ("ZERON_IPC_PORT", "27700"), ("ZERON_ZGX_ENGINE_PORT", "1")], home, Some(&exe), &prod.relay).unwrap();
         assert_eq!((moved.port, moved.data_dir), (27700, PathBuf::from("/tmp/z")));
-        // Never staging's engine, nor another edge.
-        assert!(config_of(&[("ZERON_IPC_PORT", "27871")], home, Some(&exe), &prod.edge).is_err());
-        assert!(config_of(&[("ZERON_DATA_DIR", "/Users/someone/.zeron-staging")], home, Some(&exe), &prod.edge).is_err());
-        assert!(config_of(&[], home, Some(&exe), "https://staging.zeron.sh").is_err());
+        // Never staging's engine.
+        assert!(config_of(&[("ZERON_IPC_PORT", "27871")], home, Some(&exe), &prod.relay).is_err());
+        assert!(config_of(&[("ZERON_DATA_DIR", "/Users/someone/.zeron-staging")], home, Some(&exe), &prod.relay).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -539,8 +523,6 @@ mod tests {
             home: None,
             spawn: true,
             edge: String::new(),
-            client: String::new(),
-            callback_port: 0,
             managed: false,
         };
         std::fs::create_dir_all(&config.data_dir).unwrap();
@@ -565,8 +547,6 @@ mod tests {
             home: None,
             spawn: true,
             edge: String::new(),
-            client: String::new(),
-            callback_port: 0,
             managed: false,
         };
         let mut spawner = Spawner::new();

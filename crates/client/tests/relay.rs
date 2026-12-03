@@ -2,7 +2,7 @@
 //! `Client` and real Loro docs against an in-process edge that speaks the relay
 //! frames. The test plays the host with the same `ChatClient` and `RelayHandle` an
 //! engine runs. These cover what a phone does; the room's own behaviour is proven
-//! against real workerd in `edge/test/workerd/chat-relay.workerd.test.ts`.
+//! against the relay in `relay/test/chat2.test.ts`.
 //!
 //! Tests run one at a time: the OS network path and the registry's "this process
 //! runs the layer" flag are process-wide.
@@ -225,8 +225,7 @@ impl Host {
             HOST,
             0,
             Arc::new(NoHttp),
-            Some(relay.clone()),
-        )
+            Some(relay.clone()), None,)
         .await
         .expect("host joins");
         let sent = Mutex::new(doc.oplog_vv());

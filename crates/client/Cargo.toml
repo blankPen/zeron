@@ -34,6 +34,12 @@ reqwest.workspace = true
 sha2.workspace = true
 base64 = "0.22"
 async-trait.workspace = true
+ed25519-dalek.workspace = true
+x25519-dalek.workspace = true
+aes-gcm.workspace = true
+hkdf.workspace = true
+rand_core.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

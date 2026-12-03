@@ -7,7 +7,7 @@ use base64::Engine as _;
 use crate::http_error::describe_http_error;
 
 /// The most one request may carry of a chat2 checkpoint: the edge's
-/// `MAX_CHECKPOINT_BYTES` (edge/src/chat-room.ts).
+/// `MAX_CHECKPOINT_BYTES` (relay/src/chat-room.ts).
 pub(crate) const CHAT2_CHECKPOINT_SINGLE_MAX: usize = 32 * 1024 * 1024;
 /// A larger one goes in parts of this (the edge's `MAX_CHECKPOINT_PART_BYTES`).
 pub(crate) const CHAT2_CHECKPOINT_PART_BYTES: usize = 8 * 1024 * 1024;
@@ -42,9 +42,22 @@ pub(crate) async fn post_chat2_checkpoint(
     frontier: &[u8],
     commit_flags: &str,
     snapshot: Vec<u8>,
+    group_key: Option<&dyn zeron_sync::cipher::GroupKeySource>,
 ) -> Result<(), CheckpointPost> {
     let base = format!("{}/chat2/{}", edge_url.trim_end_matches('/'), chat_id);
     let frontier = base64::engine::general_purpose::STANDARD.encode(frontier);
+    // The room stores what it is given, and a checkpoint is the whole chat's
+    // bytes: seal it before it leaves. The parts are cut from the SEALED
+    // bytes, so the staged size the room counts is the sealed one — the
+    // room never sees a plaintext snapshot, not even in pieces.
+    let snapshot = match zeron_sync::cipher::seal_with(group_key, &snapshot) {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            return Err(CheckpointPost::Failed(format!(
+                "chat2 checkpoint seal failed: {err}"
+            )));
+        }
+    };
     let send = |request: reqwest::RequestBuilder| async move {
         match request.timeout(std::time::Duration::from_secs(300)).bearer_auth(bearer).send().await {
             Ok(res) if res.status().is_success() => Ok(()),
@@ -205,7 +218,7 @@ mod tests {
         assert!(snapshot.len() > CHAT2_CHECKPOINT_SINGLE_MAX);
         let (url, heard) = fake_edge(false).await;
         let http = reqwest::Client::new();
-        let posted = post_chat2_checkpoint(&http, &url, "chat-1", "bearer", 42, b"\x01", "&atFloor=1", snapshot.clone()).await;
+        let posted = post_chat2_checkpoint(&http, &url, "chat-1", "bearer", 42, b"\x01", "&atFloor=1", snapshot.clone(), None).await;
         assert_eq!(posted, Ok(()));
         let heard = lock(&heard).clone();
         let parts = chat2_checkpoint_parts(snapshot.len());
@@ -224,6 +237,41 @@ mod tests {
         assert_eq!(reader.get_deep_value(), doc.get_deep_value());
     }
 
+    /// A paired device posts a SEALED checkpoint: the room stores what it is
+    /// given, and a checkpoint is the whole chat's bytes.
+    #[tokio::test]
+    async fn a_paired_device_posts_a_sealed_checkpoint() {
+        let (url, heard) = fake_edge(false).await;
+        let http = reqwest::Client::new();
+        let snapshot = vec![0x5Au8; 1024];
+        let key = [7u8; 32];
+        let source = zeron_sync::cipher::StaticGroupKey(Some(key));
+
+        post_chat2_checkpoint(
+            &http,
+            &url,
+            "c",
+            "bearer",
+            3,
+            b"\x01",
+            "",
+            snapshot.clone(),
+            Some(&source),
+        )
+        .await
+        .expect("posted");
+
+        let heard = lock(&heard).clone();
+        assert_eq!(heard.len(), 1, "one request carried the checkpoint");
+        let (_, body) = &heard[0];
+        assert_ne!(body, &snapshot, "the checkpoint went out in the clear");
+        assert_eq!(
+            zeron_sync::cipher::open(&key, body).expect("open the checkpoint"),
+            snapshot,
+            "what the room holds is the chat, sealed"
+        );
+    }
+
     /// Up to one request's most it goes as it always has: one POST with it
     /// all. Past it, an edge from before parts (404) leaves it rejected, as
     /// the 413 did, and nothing is committed.
@@ -232,12 +280,12 @@ mod tests {
         let (url, heard) = fake_edge(true).await;
         let http = reqwest::Client::new();
         let small = vec![7u8; 1024];
-        assert_eq!(post_chat2_checkpoint(&http, &url, "c", "b", 3, b"\x01", "", small.clone()).await, Ok(()));
+        assert_eq!(post_chat2_checkpoint(&http, &url, "c", "b", 3, b"\x01", "", small.clone(), None).await, Ok(()));
         assert_eq!(lock(&heard).clone(), vec![("/chat2/c/checkpoint?seqCovered=3".to_owned(), small)]);
         lock(&heard).clear();
         let large = vec![9u8; CHAT2_CHECKPOINT_SINGLE_MAX + 1];
         assert_eq!(
-            post_chat2_checkpoint(&http, &url, "c", "b", 3, b"\x01", "", large).await,
+            post_chat2_checkpoint(&http, &url, "c", "b", 3, b"\x01", "", large, None).await,
             Err(CheckpointPost::Rejected(404, "{}".to_owned()))
         );
         let heard = lock(&heard).clone();

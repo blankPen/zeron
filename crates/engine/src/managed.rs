@@ -46,7 +46,6 @@ pub fn launch(config: &EngineConfig, app_exe: &Path) -> std::io::Result<Child> {
             data_dir: config.data_dir.clone(),
             ipc_port: config.ipc_port,
             edge_url: config.edge_url.clone(),
-            workos_client_id: config.workos_client_id.clone(),
             edge_token: config.edge_token.clone(),
             org_id: config.org_id.clone(),
         },
@@ -497,10 +496,6 @@ impl Engine {
         tracing::info!("background engine shutting down");
         server.abort();
         boot.abort();
-        // Before the data dir is released (with the runtime): no refresh may
-        // be mid-exchange when the next engine takes over the session file.
-        engine.refresh_task.abort();
-        engine.auth.quiesce_refresh(Duration::from_secs(10)).await;
         let runtime = engine.runtime.lock().await.take();
         // The app signs out, then stops the engine: the StopEngine may land
         // before the auth watcher does, so the runtime's shutdown decides

@@ -348,6 +348,451 @@ local function list_kind(list: State<{ sessions.Device }>): string
 	return if s == "offline" then "offline" elseif s == "ready" then "none" else "loading"
 end
 
+-- ── Pairing (docs/plans/2026-12-02-device-pairing.md) ─────────────────────
+--
+-- With no accounts, a device joins this device's **group** by showing a
+-- pairing code here and entering it there. The engine's `Pairing*` methods
+-- (local IPC only) mint the code, carry the claim, and hold the group key;
+-- a script only shows the code and asks to approve, reject or revoke.
+--
+-- The section appears only on engines that run pairing (`ZERON_PAIRING=1`);
+-- everywhere else `PairingStatus` fails and the section stays hidden, so
+-- Settings looks exactly as it did.
+local pairing = ui.state("settings_pairing", nil :: any)
+local pairing_shown = ui.state("settings_pairing_enabled", false)
+local pairing_code = ui.state("settings_pairing_code", nil :: any)
+local pairing_claim = ui.state("settings_pairing_claim", nil :: any)
+local pairing_pending = ui.state("settings_pairing_pending", {} :: { any })
+local pairing_peers = ui.state("settings_pairing_peers", {} :: { any })
+local pairing_error = ui.state("settings_pairing_error", "")
+local pairing_busy = ui.state("settings_pairing_busy", false)
+local pairing_join = ui.state("settings_pairing_join", "")
+local pairing_tick = ui.state("settings_pairing_tick", os.time())
+
+local function pairing_call(method: string, params: any?): any
+	return ui.call("settings.engine", { method = method, params = params or {} })
+end
+
+local function pairing_fail(err: any)
+	local word = if type(err) == "string" then err elseif type(err) == "table" or type(err) == "userdata" then err.message else nil
+	pairing_error:set(tostring(word or ui.t("settings.pairing.try_later"):get()))
+end
+
+-- Latest answer wins: a later refresh discards the earlier one's.
+local pairing_asked = 0
+local function pairing_refresh()
+	pairing_asked += 1
+	local mine = pairing_asked
+	pairing_call("PairingStatus"):after(function(answer: any)
+		if mine ~= pairing_asked then
+			return
+		end
+		ui.batch(function()
+			pairing:set(answer)
+			pairing_shown:set(true)
+			pairing_error:set("")
+			pairing_tick:set(os.time())
+		end)
+		pairing_call("PairingPending"):after(function(reply: any)
+			if mine == pairing_asked then
+				pairing_pending:set(reply.claims or {})
+			end
+		end, function() end)
+		pairing_call("PairingPeers"):after(function(reply: any)
+			if mine == pairing_asked then
+				pairing_peers:set(reply.peers or {})
+			end
+		end, function() end)
+	end, function(err: any)
+		if mine ~= pairing_asked then
+			return
+		end
+		-- Not a pairing engine ("outdated" is settings.engine's word for a
+		-- method an older engine doesn't know; "pairing_disabled" for one
+		-- that runs WorkOS accounts): no section, no error shown.
+		if not pairing_shown:peek() then
+			local word = if type(err) == "table" or type(err) == "userdata" then err.message else err
+			if word == "outdated" or word == "pairing_disabled" then
+				pairing_shown:set(false)
+				return
+			end
+		end
+		pairing_fail(err)
+	end)
+end
+
+local function pairing_make_code()
+	if pairing_busy:peek() then
+		return
+	end
+	pairing_busy:set(true)
+	pairing_call("PairingCode"):after(function(answer: any)
+		ui.batch(function()
+			pairing_busy:set(false)
+			pairing_code:set(answer)
+			pairing_tick:set(os.time())
+			pairing_error:set("")
+		end)
+	end, function(err: any)
+		pairing_busy:set(false)
+		pairing_fail(err)
+	end)
+end
+
+local function pairing_join_code()
+	local text = trimmed(pairing_join:peek())
+	if text == "" or pairing_busy:peek() then
+		return
+	end
+	pairing_busy:set(true)
+	pairing_call("PairingClaim", { code = text }):after(function(answer: any)
+		ui.batch(function()
+			pairing_busy:set(false)
+			pairing_join:set("")
+			pairing_claim:set(answer)
+			pairing_error:set("")
+		end)
+		pairing_refresh()
+	end, function(err: any)
+		pairing_busy:set(false)
+		pairing_fail(err)
+	end)
+end
+
+local function pairing_resolve(claim_id: string, approve: boolean)
+	if pairing_busy:peek() then
+		return
+	end
+	pairing_busy:set(true)
+	local method = if approve then "PairingApprove" else "PairingReject"
+	-- `PairingApprove` carries the claim; the reply names the group and its
+	-- members.
+	pairing_call(method, { claimId = claim_id }):after(function()
+		ui.batch(function()
+			pairing_busy:set(false)
+			pairing_error:set("")
+			local list = table.clone(pairing_pending:peek())
+			for i, c in list do
+				if c.claimId == claim_id then
+					table.remove(list, i)
+					break
+				end
+			end
+			pairing_pending:set(list)
+		end)
+		pairing_refresh()
+	end, function(err: any)
+		pairing_busy:set(false)
+		pairing_fail(err)
+	end)
+end
+
+local function pairing_revoke(device_id: string)
+	if pairing_busy:peek() then
+		return
+	end
+	pairing_busy:set(true)
+	pairing_call("PairingRevoke", { deviceId = device_id }):after(function()
+		ui.batch(function()
+			pairing_busy:set(false)
+			pairing_error:set("")
+		end)
+		pairing_refresh()
+	end, function(err: any)
+		pairing_busy:set(false)
+		pairing_fail(err)
+	end)
+end
+
+local function short_id(id: string?): string
+	return string.sub(id or "", 1, 8)
+end
+
+-- Seconds left on a code or a claim, as a line ("9:42").
+local function left(expires: number?): string
+	if not expires then
+		return ""
+	end
+	local remaining = math.max(0, expires - pairing_tick:get())
+	return string.format("%d:%02d", math.floor(remaining / 60), remaining % 60)
+end
+
+-- The code itself, selectable, with a copy button.
+local function pairing_code_line(code: () -> string): Node
+	local copied = ui.use_state(false)
+	return ui.row {
+		w_full = true,
+		gap = "$space.2",
+		items = "center",
+		pl = "$space.3",
+		pr = "$space.1",
+		py = "$space.1",
+		rounded = "$radius.lg",
+		bg = "$zeron.secondary.bg",
+		ui.text {
+			function(): string
+				return code()
+			end,
+			grow = 1,
+			min_w = 0,
+			font = "$font.mono",
+			text_size = "$font.size.xs",
+			line_height = "$font.line.sm",
+			color = "$text.primary",
+			selectable = true,
+			wrap = true,
+		},
+		ds.IconButton {
+			icon = function()
+				return if copied:get() then "check" else "copy"
+			end,
+			label = ui.t("settings.pairing.copy"),
+			size = "sm",
+			tone = "quiet",
+			on_click = function()
+				ui.clipboard.write(code())
+				copied:set(true)
+				ui.after(1200, function()
+					copied:set(false)
+				end)
+			end,
+		},
+	}
+end
+
+local function pairing_status_row(): Node
+	return ds.Settings.Row {
+		icon = "link",
+		label = ui.t("settings.pairing.this_device"):get(),
+		description = function(): string
+			local s = pairing:get() or {}
+			local name = s.name or ""
+			if s.paired and s.groupId then
+				return ui.t("settings.pairing.paired_as", { name = name, group = short_id(s.groupId) }):get()
+			end
+			return ui.t("settings.pairing.unpaired", { name = name }):get()
+		end,
+		truncate = true,
+	}
+end
+
+local function pairing_pending_row(_c: any, _i: number, claim: State<any>): Node
+	local c = claim:get()
+	return ds.Settings.Row {
+		icon = "smartphone",
+		label = function(): string
+			return c.name or short_id(c.deviceId)
+		end,
+		description = function(): string
+			return ui.t("settings.pairing.asks_to_pair", { device = c.name or short_id(c.deviceId) }):get()
+		end,
+		truncate = true,
+		control = ui.row {
+			gap = "$space.2",
+			items = "center",
+			ds.Button {
+				ui.t("settings.pairing.approve"),
+				size = "sm",
+				tone = "primary",
+				disabled = function(): boolean
+					return pairing_busy:get()
+				end,
+				on_click = function()
+					pairing_resolve(c.claimId, true)
+				end,
+			},
+			ds.Button {
+				ui.t("settings.pairing.reject"),
+				size = "sm",
+				tone = "ghost",
+				disabled = function(): boolean
+					return pairing_busy:get()
+				end,
+				on_click = function()
+					pairing_resolve(c.claimId, false)
+				end,
+			},
+		},
+	}
+end
+
+local function pairing_peer_row(_p: any, _i: number, peer: State<any>): Node
+	local p = peer:get()
+	return ds.Settings.Row {
+		icon = "laptop",
+		label = function(): string
+			return p.name or short_id(p.deviceId)
+		end,
+		description = function(): string
+			return ui.t("settings.pairing.peer_id", { id = short_id(p.deviceId) }):get()
+		end,
+		truncate = true,
+		control = ds.Button {
+			ui.t("settings.pairing.revoke"),
+			size = "sm",
+			tone = "ghost",
+			disabled = function(): boolean
+				return pairing_busy:get()
+			end,
+			on_click = function()
+				pairing_revoke(p.deviceId)
+			end,
+		},
+	}
+end
+
+-- What the section shows under the status: the code (once minted), the claim
+-- waiting for the other device, or the two ways to pair.
+local function pairing_controls(): Node
+	local busy = function(): boolean
+		return pairing_busy:get()
+	end
+	local function idle(): boolean
+		return pairing_code:get() == nil and pairing_claim:get() == nil
+	end
+	return ui.column {
+		w_full = true,
+		ui.show(function(): boolean
+			return pairing_code:get() ~= nil
+		end, ui.column {
+			w_full = true,
+			ds.Settings.Rule(),
+			ui.row {
+				w_full = true,
+				items = "center",
+				gap = "$space.2",
+				pairing_code_line(function(): string
+					return (pairing_code:get() or {}).code or ""
+				end),
+				ui.text {
+					function(): string
+						return left((pairing_code:get() or {}).expiresAt)
+					end,
+					font = "$font.mono",
+					text_size = "$font.size.xs",
+					line_height = "$font.line.xs",
+					color = "$text.tertiary",
+				},
+			},
+			ds.Settings.Row {
+				icon = "key",
+				label = ui.t("settings.pairing.code_hint"),
+				control = ds.Button {
+					ui.t("settings.pairing.hide_code"),
+					size = "sm",
+					tone = "ghost",
+					on_click = function()
+						pairing_code:set(nil)
+					end,
+				},
+			},
+		}),
+		ui.show(function(): boolean
+			return pairing_claim:get() ~= nil
+		end, ds.Settings.Group {
+			ds.Settings.Row {
+				icon = "clock",
+				label = ui.t("settings.pairing.waiting_label"),
+				description = function(): string
+					local claim = pairing_claim:get() or {}
+					return ui.t("settings.pairing.waiting_hint", { left = left(claim.expiresAt) }):get()
+				end,
+				control = ds.Button {
+					ui.t("settings.pairing.cancel_wait"),
+					size = "sm",
+					tone = "ghost",
+					on_click = function()
+						pairing_claim:set(nil)
+					end,
+				},
+			},
+		}),
+		ui.show(idle, ds.Settings.Group {
+			ds.Settings.Row {
+				icon = "key",
+				label = ui.t("settings.pairing.show_label"),
+				description = ui.t("settings.pairing.show_hint"),
+				control = ds.Button {
+					ui.t("settings.pairing.show"),
+					size = "sm",
+					tone = "secondary",
+					disabled = busy,
+					on_click = pairing_make_code,
+				},
+			},
+			ds.Settings.Row {
+				icon = "keyboard",
+				label = ui.t("settings.pairing.enter_label"),
+				description = ui.t("settings.pairing.enter_hint"),
+				stacked = true,
+				control = ui.column {
+					w_full = true,
+					gap = "$space.2",
+					ds.TextField {
+						value = pairing_join,
+						name = ui.t("settings.pairing.enter_label"),
+						placeholder = "ABCD-EFGH-…",
+						w_full = true,
+						disabled = busy,
+						on_commit = function(text: string)
+							pairing_join:set(text)
+						end,
+					},
+					ds.Button {
+						ui.t("settings.pairing.pair"),
+						size = "sm",
+						tone = "primary",
+						self = "start",
+						disabled = busy,
+						on_click = pairing_join_code,
+					},
+				},
+			},
+		}),
+	}
+end
+
+-- The section itself; `M.view` shows it only on a pairing engine.
+function M.pairing_section(): Node
+		return ds.Settings.Section {
+		title = ui.t("settings.pairing.title"),
+		description = ui.t("settings.pairing.description"),
+		pairing_status_row(),
+		ui.show(function(): boolean
+			return #pairing_pending:get() > 0
+		end, ds.Settings.Each(pairing_pending, pairing_pending_row, {
+			key = function(c: any): string
+				return c.claimId
+			end,
+		})),
+		ui.column {
+			w_full = true,
+			pairing_controls(),
+			ds.Settings.Rule(),
+		},
+		ui.show(function(): boolean
+			return #pairing_peers:get() > 0
+		end, ui.column {
+			w_full = true,
+			ds.Settings.Rule(),
+			ds.Settings.Each(pairing_peers, pairing_peer_row, {
+				key = function(p: any): string
+					return p.deviceId
+				end,
+			}),
+		}),
+		ui.show(function(): boolean
+			return pairing_error:get() ~= ""
+		end, ds.Callout {
+			tone = "danger",
+			title = ui.t("settings.pairing.failed"),
+			body = function(): string
+				return pairing_error:get()
+			end,
+		}),
+	}
+end
+
 function M.view(): Node
 	local list = ui.computed(function(): { sessions.Device }
 		return sessions.computers(sessions.devices:get())
@@ -357,12 +802,30 @@ function M.view(): Node
 		clock:set(os.time())
 		return true
 	end)
+	-- Pairing: a countdown while a code or claim shows, and a periodic
+	-- refresh (cheap once paired: the engine answers from local state, and
+	-- only an unpaired device asks the relay).
+	ui.every(1000, function()
+		pairing_tick:set(os.time())
+		local code = pairing_code:get()
+		if code and (code.expiresAt or 0) <= os.time() then
+			pairing_code:set(nil)
+		end
+		return true
+	end)
+	ui.every(3000, function()
+		pairing_refresh()
+		return true
+	end)
 	return ui.column {
 		w_full = true,
 		items = "center",
 		ds.Settings.Page {
 			title = ui.t("settings.devices.title"),
 			description = ui.t("settings.devices.description"),
+			ui.show(function(): boolean
+				return pairing_shown:get()
+			end, M.pairing_section()),
 			search.anchor(
 				"devices",
 				ds.Settings.Section {

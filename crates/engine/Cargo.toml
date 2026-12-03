@@ -17,6 +17,10 @@ zeron-sync.workspace = true
 zeron-harness.workspace = true
 semver = "1"
 zeron-rpc.workspace = true
+# Device pairing (`pairing.rs`): the device identity, pairing code and group
+# key crypto live in the client crate (`crates/client/src/pairing.rs`), shared
+# with the mobile SDK rather than duplicated.
+zeron-client.workspace = true
 zeron-update.workspace = true
 zeron-notify.workspace = true
 zeron-visual.workspace = true

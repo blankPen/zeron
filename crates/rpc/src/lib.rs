@@ -242,6 +242,25 @@ pub mod methods {
     pub const LIST_ORGS: &str = "ListOrgs";
     pub const CREATE_ORG: &str = "CreateOrg";
     pub const SELECT_ORG: &str = "SelectOrg";
+    // Device pairing (`docs/plans/2026-12-02-device-pairing.md`). Local IPC
+    // only: these read and write THIS device's identity and group key.
+    /// Local state (and, while unpaired, the relay's view of this device).
+    pub const PAIRING_STATUS: &str = "PairingStatus";
+    /// Mint a code to show: `{}` → `{code, codeId, groupId, expiresAt}`.
+    pub const PAIRING_CODE: &str = "PairingCode";
+    /// Present another device's code: `{code}` → `{claimId, groupId?, expiresAt}`.
+    pub const PAIRING_CLAIM: &str = "PairingClaim";
+    /// Claims waiting on this device: `{}` → `{claims: [...]}`.
+    pub const PAIRING_PENDING: &str = "PairingPending";
+    /// Approve one: `{claimId}` → `{groupId, members, delivered}`.
+    pub const PAIRING_APPROVE: &str = "PairingApprove";
+    pub const PAIRING_REJECT: &str = "PairingReject";
+    /// Devices in this group: `{}` → `{peers: [...]}`.
+    pub const PAIRING_PEERS: &str = "PairingPeers";
+    /// Remove a device and re-key the rest: `{deviceId}`.
+    pub const PAIRING_REVOKE: &str = "PairingRevoke";
+    /// Leave the group on this device (the identity stays).
+    pub const PAIRING_UNPAIR: &str = "PairingUnpair";
     /// One-time local→synced profile import: what's importable (unary).
     pub const LOCAL_IMPORT_STATUS: &str = "LocalImportStatus";
     /// One-time local→synced profile import: run it (stream of progress items).
@@ -666,6 +685,17 @@ pub fn local_only(method: &str) -> bool {
         method,
         methods::ACCESS_TOKEN
             | methods::STEP_UP
+            // This device's own pairing identity and group key: never dialled
+            // by, or handed to, another device.
+            | methods::PAIRING_STATUS
+            | methods::PAIRING_CODE
+            | methods::PAIRING_CLAIM
+            | methods::PAIRING_PENDING
+            | methods::PAIRING_APPROVE
+            | methods::PAIRING_REJECT
+            | methods::PAIRING_PEERS
+            | methods::PAIRING_REVOKE
+            | methods::PAIRING_UNPAIR
             // This device's background engine: whether it outlives its app.
             | methods::GET_BACKGROUND_SETTINGS
             | methods::SET_BACKGROUND_SETTINGS

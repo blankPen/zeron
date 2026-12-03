@@ -317,8 +317,6 @@ pub enum GatePhase {
     Failed(String),
     /// Engine up, but signed out — show the sign-in card.
     SignIn,
-    /// Signed in but no organization selected — "Create your workspace".
-    OrgGate,
     /// Render the shell.
     Ready,
 }
@@ -337,7 +335,6 @@ pub fn gate_phase(
         ConnectionStatus::Ready => match workspace_scope.unwrap_or(WorkspaceScope::Synced) {
             WorkspaceScope::Local | WorkspaceScope::Development => GatePhase::Ready,
             WorkspaceScope::Synced => match auth {
-                Some(AuthState::NeedsOrganization { .. }) => GatePhase::OrgGate,
                 Some(AuthState::SignedIn { .. }) => GatePhase::Ready,
                 Some(AuthState::SignedOut) | None => GatePhase::SignIn,
             },
@@ -620,21 +617,23 @@ mod gate_tests {
             gate_phase(
                 &ConnectionStatus::Ready,
                 Some(WorkspaceScope::Synced),
-                Some(&AuthState::NeedsOrganization { user: user() }),
+                Some(&AuthState::SignedIn {
+                    user: user(),
+                    org_id: Some("group-1".into()),
+                }),
             ),
-            GatePhase::OrgGate
+            GatePhase::Ready
         );
     }
 
     #[test]
-    fn development_and_local_never_use_the_workos_gate() {
+    fn development_and_local_never_use_the_sign_in_gate() {
         for scope in [WorkspaceScope::Local, WorkspaceScope::Development] {
             for auth in [
                 AuthState::SignedOut,
-                AuthState::NeedsOrganization { user: user() },
                 AuthState::SignedIn {
                     user: user(),
-                    org_id: Some("org-1".into()),
+                    org_id: Some("group-1".into()),
                 },
             ] {
                 assert_eq!(
@@ -673,7 +672,6 @@ pub fn parse_auth_state(value: &serde_json::Value) -> Option<AuthState> {
     };
     match tag {
         "SignedOut" => Some(AuthState::SignedOut),
-        "NeedsOrganization" => Some(AuthState::NeedsOrganization { user: user()? }),
         "SignedIn" => Some(AuthState::SignedIn {
             user: user()?,
             org_id: value

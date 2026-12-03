@@ -1,7 +1,7 @@
 //! Live cross-language integration check: drive the REAL `ChatClient` (real
 //! tungstenite transport, real backoff/liveness actor) against a deployed
 //! chat2 room, with a real Loro doc behind the sink. A JS peer (see
-//! edge/scripts/chat2-crosscheck.mjs) seeds the room so both catch-up legs run:
+//! the retired edge's `chat2-crosscheck.mjs`) seeds the room so both catch-up legs run:
 //! checkpoint-then-rows on a fresh doc, then live push/ack.
 //!
 //! Usage:

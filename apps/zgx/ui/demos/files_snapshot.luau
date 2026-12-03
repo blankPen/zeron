@@ -5120,31 +5120,31 @@ edge/src/auth-routes.ts	47321
 edge/src/auth.ts	2688	
 edge/src/blobs.ts	4649	
 edge/src/chat-frames.test.ts	3233	
-edge/src/chat-frames.ts	5571	
-edge/src/chat-log.ts	10221	
+relay/src/chat-frames.ts	5571	
+relay/src/chat-log.ts	10221	
 edge/src/chat-relay.test.ts	1219	
 edge/src/chat-relay.ts	5337	
-edge/src/chat-room.ts	56206	
-edge/src/chat-route.ts	2364	
+relay/src/chat-room.ts	56206	modified
+edge/src/chat-route.ts	2364	modified
 edge/src/chat-wakes.ts	2283	
 edge/src/crypto.ts	2376	
 edge/src/device-frame.test.ts	843	
 edge/src/device-host-liveness.test.ts	3069	
 edge/src/device-link.ts	3608	
 edge/src/device-nudges.ts	2241	
-edge/src/device-room.ts	16967	
-edge/src/env.ts	5589	
-edge/src/errors-api.ts	21284	
-edge/src/errors.test.ts	2922	
-edge/src/errors.ts	23383	
-edge/src/forward.ts	2604	
-edge/src/http.ts	1115	
+relay/src/device-room.ts	16967	modified
+edge/src/env.ts	5589	modified
+edge/src/errors-api.ts	21284	untracked
+edge/src/errors.test.ts	2922	modified
+edge/src/errors.ts	23383	modified
+edge/src/forward.ts	2604	modified
+edge/src/http.ts	1115	modified
 edge/src/image-check.ts	7968	
-edge/src/index.ts	21187	
-edge/src/install.sh	8051	
+edge/src/index.ts	21187	modified
+scripts/install.sh	8051	
 edge/src/model-list.test.ts	2064	
 edge/src/model-list.ts	1720	
-edge/src/models/staging-v1.json	1051	
+crates/engine/tests/fixtures/staging-v1.json	1051	
 edge/src/modules.d.ts	201	
 edge/src/names.ts	3793	
 edge/src/onboarding-routes.ts	2150	
@@ -5156,9 +5156,9 @@ edge/src/push-notify.test.ts	3984
 edge/src/push-notify.ts	4012	
 edge/src/read-capped.test.ts	2057	
 edge/src/read-capped.ts	1173	
-edge/src/registry-core.test.ts	11392	
-edge/src/registry-core.ts	8804	
-edge/src/registry-room.ts	32919	
+relay/test/registry.test.ts	11392	
+relay/src/registry-core.ts	8804	modified
+relay/src/registry-room.ts	32919	modified
 edge/src/releases.ts	1656	
 edge/src/session-doc/constants.ts	4572	
 edge/src/session-doc/control-types.ts	4299	

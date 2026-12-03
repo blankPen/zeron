@@ -380,6 +380,13 @@ impl SessionCore {
                 route: self.relay_route(client, &chat),
                 journaled: self.journaled.load(Ordering::Acquire),
                 path: client.path_gate(),
+                // A paired device seals its room payloads with the group's
+                // key; an account or dev client has none and keeps the
+                // pre-pairing behaviour.
+                group_key: client.credentials.group_key().map(|key| {
+                    Arc::new(zeron_sync::cipher::StaticGroupKey(Some(key)))
+                        as Arc<dyn zeron_sync::cipher::GroupKeySource>
+                }),
             },
         );
         let mut slot = lock(&self.room);

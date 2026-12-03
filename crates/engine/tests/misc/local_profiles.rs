@@ -10,12 +10,7 @@ use zeron_engine::{
     default_registry,
 };
 
-fn config(
-    data_dir: &Path,
-    edge_url: String,
-    workos_client_id: Option<&str>,
-    edge_token: Option<&str>,
-) -> EngineConfig {
+fn config(data_dir: &Path, edge_url: String, edge_token: Option<&str>) -> EngineConfig {
     EngineConfig {
         data_dir: data_dir.to_path_buf(),
         edge_url,
@@ -23,7 +18,6 @@ fn config(
         ipc_port: 0,
         default_harness: HarnessId::Mock,
         org_id: None,
-        workos_client_id: workos_client_id.map(str::to_string),
     }
 }
 
@@ -65,7 +59,6 @@ async fn concurrent_engine_info_and_runtime_share_one_device_identity() {
     let config = Arc::new(config(
         dir.path(),
         "http://127.0.0.1:1".into(),
-        Some("client_test"),
         None,
     ));
     let announced = concurrent_engine_info(config, 32);
@@ -94,7 +87,6 @@ async fn empty_legacy_device_identity_is_repaired_once_for_all_boots() {
     let config = Arc::new(config(
         dir.path(),
         "http://127.0.0.1:1".into(),
-        Some("client_test"),
         None,
     ));
 
@@ -321,7 +313,7 @@ async fn synced_accounts_isolate_uploads_and_assign_the_legacy_cache_once() {
 }
 
 #[tokio::test]
-async fn existing_session_opens_the_historical_cloud_layout_in_place() {
+async fn a_legacy_org_tree_moves_under_the_group_the_first_code_proposes() {
     let dir = tempfile::tempdir().expect("tempdir");
     let historical = EngineProfile::synced(dir.path(), "legacy-org", "legacy-user");
     {
@@ -340,43 +332,33 @@ async fn existing_session_opens_the_historical_cloud_layout_in_place() {
             .expect("create historical chat");
         shutdown(core).await;
     }
-    std::fs::write(
-        dir.path().join("session.json"),
-        r#"{"refreshToken":"refresh-1","user":{"id":"legacy-user","email":"legacy@example.com"},"orgId":"legacy-org"}"#,
-    )
-    .expect("seed existing session");
 
     let config = config(
         dir.path(),
         "http://127.0.0.1:1".into(),
-        Some("client_test"),
         None,
     );
     let auth = Engine::build_auth(&config).await;
+    // Nothing paired yet: the installation is local, even though its old
+    // account tree was moved (`docs/plans/2026-12-02-device-pairing.md`).
     let scope = Engine::initial_workspace_scope(&auth);
-    let resolved = Engine::resolve_profile(&config, &auth, scope)
-        .expect("resolve existing session")
-        .expect("existing org is ready");
+    assert_eq!(scope, WorkspaceScope::Local);
+    assert_eq!(auth.state().org_id(), None);
 
-    assert_eq!(scope, WorkspaceScope::Synced);
-    assert_eq!(resolved, historical);
-    assert_eq!(
-        resolved.store_root(),
-        dir.path().join("orgs/legacy-org/legacy-user")
+    let group = zeron_engine::profile::legacy_group_id("legacy-org");
+    let device = auth.user_id().expect("device identity");
+    let moved = dir.path().join("groups").join(&group).join(&device);
+    assert!(moved.is_dir(), "the old tree moved under the group");
+    assert!(
+        dir.path().join("orgs/legacy-org/legacy-user").is_dir(),
+        "the old tree stays read-only for one release"
     );
     assert!(!dir.path().join("profiles/synced").exists());
-    {
-        let core = assemble(resolved);
-        assert!(
-            core.workspace
-                .chat("legacy-chat")
-                .expect("read historical layout")
-                .is_some(),
-            "the existing cloud store must open without migration"
-        );
-        shutdown(core).await;
-    }
-    assert!(!dir.path().join("profiles/synced").exists());
+
+    // The first code this installation shows proposes that same group, so
+    // pairing a second device brings the old chats into the shared workspace.
+    let code = auth.pairing_new_code().expect("a pairing code");
+    assert_eq!(code.group_id, group);
 }
 
 struct RecordingEdge {
@@ -421,24 +403,8 @@ async fn handle_edge_request(mut stream: tokio::net::TcpStream, requests: Arc<Mu
         return;
     };
     requests.lock().expect("requests lock").push(target.clone());
-    let path = target.split('?').next().unwrap_or("");
-    let (status, body) = if path == "/auth/exchange" {
-        (
-            "200 OK",
-            serde_json::json!({
-                "user": { "id": "cloud-user", "email": "cloud@example.com" },
-                "accessToken": fake_jwt("cloud-org"),
-                "refreshToken": "refresh-1",
-            })
-            .to_string(),
-        )
-    } else {
-        ("404 Not Found", r#"{"error":"unexpected_request"}"#.into())
-    };
-    let response = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
+    // Nothing this local runtime may do is a successful relay call.
+    let response = "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: 30\r\nconnection: close\r\n\r\n{\"error\":\"unexpected_request\"}";
     let _ = stream.write_all(response.as_bytes()).await;
     let _ = stream.shutdown().await;
 }
@@ -475,51 +441,19 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<(String, Str
     Some((target, String::from_utf8_lossy(&body).into_owned()))
 }
 
-fn fake_jwt(org_id: &str) -> String {
-    let claims = serde_json::json!({
-        "iat": 1_000,
-        "exp": 4_600,
-        "org_id": org_id,
-    });
-    format!("e30.{}.sig", base64url(claims.to_string().as_bytes()))
-}
-
-fn base64url(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut output = String::new();
-    for chunk in bytes.chunks(3) {
-        let bytes = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let value = (u32::from(bytes[0]) << 16) | (u32::from(bytes[1]) << 8) | u32::from(bytes[2]);
-        output.push(ALPHABET[(value >> 18) as usize & 63] as char);
-        output.push(ALPHABET[(value >> 12) as usize & 63] as char);
-        if chunk.len() > 1 {
-            output.push(ALPHABET[(value >> 6) as usize & 63] as char);
-        }
-        if chunk.len() > 2 {
-            output.push(ALPHABET[value as usize & 63] as char);
-        }
-    }
-    output
-}
-
-fn query_param(url: &str, key: &str) -> Option<String> {
-    url.split_once('?')?
-        .1
-        .split('&')
-        .filter_map(|part| part.split_once('='))
-        .find(|(name, _)| *name == key)
-        .map(|(_, value)| value.to_string())
-}
-
 #[tokio::test]
-async fn signing_in_does_not_activate_sync_for_the_running_local_profile() {
+async fn leaving_the_group_does_not_change_the_running_local_profile() {
     let edge = RecordingEdge::start().await;
     let dir = tempfile::tempdir().expect("tempdir");
-    let config = config(dir.path(), edge.url.clone(), Some("client_test"), None);
+    // Paired into a group, but this installation keeps its chats local: the
+    // captured scope is Local.
+    std::fs::write(
+        dir.path().join("pairing.json"),
+        format!(r#"{{"groupId":"{}","groupKey":"{}"}}"#, "aa".repeat(16), "11".repeat(32)),
+    )
+    .expect("pairing state");
+    zeron_proto::set_keep_chats_local(dir.path(), true).expect("keep chats local");
+    let config = config(dir.path(), edge.url.clone(), None);
     let auth = Engine::build_auth(&config).await;
     let scope = Engine::initial_workspace_scope(&auth);
     let profile = Engine::resolve_profile(&config, &auth, scope)
@@ -532,14 +466,13 @@ async fn signing_in_does_not_activate_sync_for_the_running_local_profile() {
     assert_eq!(scope, WorkspaceScope::Local);
     assert!(runtime.core().links().is_none());
 
-    let sign_in_url = auth.start_headless_sign_in();
-    let state = query_param(&sign_in_url, "state").expect("sign-in state");
-    auth.complete_sign_in(&format!("{state}.authorization-code"))
-        .await
-        .expect("complete sign in");
-    assert!(
-        matches!(auth.state(), AuthState::SignedIn { org_id: Some(org), .. } if org == "cloud-org")
-    );
+    // The device leaves its group mid-session. The captured runtime keeps
+    // its identity-based local storage; no room or online write appears.
+    auth.sign_out();
+    assert!(matches!(
+        auth.state(),
+        AuthState::SignedIn { org_id: None, .. }
+    ));
 
     runtime
         .core()
@@ -551,7 +484,7 @@ async fn signing_in_does_not_activate_sync_for_the_running_local_profile() {
             None,
             false,
         )
-        .expect("create space after sign in");
+        .expect("create space after leaving the group");
     runtime
         .core()
         .workspace
@@ -562,7 +495,7 @@ async fn signing_in_does_not_activate_sync_for_the_running_local_profile() {
             None,
             None,
         )
-        .expect("create chat after sign in");
+        .expect("create chat after leaving the group");
     runtime
         .core()
         .doc_host
@@ -574,29 +507,21 @@ async fn signing_in_does_not_activate_sync_for_the_running_local_profile() {
         .core()
         .uploads
         .append("still-local-upload", "cHJpdmF0ZQ==", Some(0))
-        .expect("stage local upload after sign in");
+        .expect("stage local upload");
     let upload = runtime
         .core()
         .uploads
         .commit("still-local-upload", "private.png")
-        .expect("commit local upload after sign in");
+        .expect("commit local upload");
 
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(runtime.workspace_scope(), WorkspaceScope::Local);
     assert!(runtime.core().links().is_none());
     assert!(Path::new(&upload).starts_with(dir.path().join("profiles/local/uploads")));
     let requests = edge.requests.lock().expect("requests lock").clone();
-    assert_eq!(
-        requests
-            .iter()
-            .filter(|target| target.starts_with("/auth/exchange"))
-            .count(),
-        1,
-        "the sign-in exchange itself is expected: {requests:?}"
-    );
     assert!(
         requests.iter().all(|target| {
-            !["/registry/", "/session/", "/device/", "/attachments/"]
+            !["/registry/", "/session/", "/device/", "/attachments/", "/pair/"]
                 .iter()
                 .any(|prefix| target.starts_with(prefix))
         }),

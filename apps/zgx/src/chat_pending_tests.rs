@@ -166,6 +166,8 @@ fn a_saved_first_prompt_stays_visible_after_the_sending_indicator_expires() {
     assert!(!view.pending.borrow().contains_key("new-chat"));
 }
 
+/// A chat that already has a user turn and an answer (a provider switch on
+/// the next send reads its seam against them).
 fn switch_chat_view(chat_id: &str) -> (TestApp, Rc<View>, Vec<Json>) {
     let app = TestApp::new(|runtime| {
         ScriptHost::new(

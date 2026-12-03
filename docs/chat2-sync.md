@@ -87,7 +87,7 @@ Estimate: 2–3 days. Ships in the next release; immediately cuts new-session gr
 
 New DO class `ChatRoom`, room name `chat2/{chatId}`, modeled line-for-line on
 `RegistryRoom` (registry-room.ts, 425 LOC), not on SessionRoom. **No loro-wasm import
-anywhere in the class.** With this, `edge/src/session-doc/` (the TS schema mirror) and
+anywhere in the class.** With this, the retired edge's `session-doc/` (the TS schema mirror) and
 the wasm bundling alias eventually die with s2.
 
 **Storage** (DO SQLite):

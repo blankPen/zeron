@@ -314,7 +314,7 @@ fn unknown_fields_and_harnesses_are_allowed_for_newer_lists() {
 /// The checked-in staging list must pass this engine's own checks.
 #[test]
 fn the_staging_list_on_the_edge_is_valid() {
-    let list = validate(include_bytes!("../../../edge/src/models/staging-v1.json")).unwrap();
+    let list = validate(include_bytes!("../tests/fixtures/staging-v1.json")).unwrap();
     let claude = &list.harnesses["claude-code"];
     assert!(!claude.models.is_empty());
     // And applied to the real built-in catalog it keeps every built-in row

@@ -61,8 +61,7 @@ NEXTEST = ["scripts/ci/nextest.toml"]
 SUITE_INPUTS: dict[str, list[str]] = {
     "core": [".github/workflows/ui-tests.yml", "scripts/ci/test-core.sh"] + LINUX_SETUP + NEXTEST,
     "cursor": [".github/workflows/cursor-compatibility.yml", "scripts/*cursor-sdk*", "crates/harness/src/cursor/**"],
-    "edge": [".github/workflows/preview-tests.yml", "edge/**"],
-    "installer": [".github/workflows/linux-installer.yml", "edge/src/install.sh", "scripts/package-linux.sh",
+    "installer": [".github/workflows/linux-installer.yml", "scripts/install.sh", "scripts/package-linux.sh",
                   "scripts/test-linux-desktop-entry.sh", "dist/zeron.desktop", "dist/zeron.png",
                   "scripts/ci/apt-install.sh"],
     "voice": [".github/workflows/voice-tests.yml", "dist/voice/**", "scripts/package-voice-runtime.py",
@@ -101,7 +100,7 @@ RELATIVE_PATH = re.compile(r'"/?((?:\.\./)+[^"\\\n{}./][^"\\\n{}]*)"')
 # Paths the scan cannot follow: the package directory's parent reached in code.
 # A suite whose sources do this reads the whole workspace (fail closed).
 UNFOLLOWABLE = re.compile(r'CARGO_MANIFEST_DIR[^;]{0,200}?(?:\.parent\(\)|\.ancestors\(\)|join\(\s*"\.\.")')
-EVERYTHING = ["crates/**", "apps/**", "scripts/**", "dist/**", "edge/**"]
+EVERYTHING = ["crates/**", "apps/**", "scripts/**", "dist/**"]
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 

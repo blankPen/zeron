@@ -5,7 +5,7 @@
 //!
 //! The client owns no row semantics: everything applies through the shared
 //! [`zeron_doc::RegistryDoc`] under a lock. Wire frames are JSON text —
-//! byte-compatible with `edge/src/registry-room.ts`.
+//! byte-compatible with `relay/src/registry-room.ts`.
 //!
 //! Liveness discipline is inherited from `room.rs` and its incidents: the
 //! transport-level text ping elicits a runtime auto-pong that proves NOTHING
@@ -88,7 +88,7 @@ pub enum RegistryEvent {
 
 // ── who can't follow the relay layer ────────────────────────────────────────
 
-// ── wire frames (JSON text; mirror edge/src/registry-room.ts) ───────────────
+// ── wire frames (JSON text; mirror relay/src/registry-room.ts) ───────────────
 
 #[derive(Serialize)]
 #[serde(tag = "t", rename_all = "lowercase")]

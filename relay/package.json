@@ -1,0 +1,36 @@
+{
+  "name": "zeron-relay",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Self-hosted Zeron relay: device pairing and sync rooms. Transport only — it never holds a private key or a group key.",
+  "license": "MIT",
+  "bin": {
+    "zeron-relay": "dist/bin/zeron-relay.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "DEPLOY.md"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "node --test test/*.test.ts"
+  },
+  "keywords": [
+    "zeron",
+    "relay",
+    "self-hosted",
+    "pairing"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.0"
+  }
+}

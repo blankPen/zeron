@@ -7,7 +7,7 @@
 //! [`ChatDocSink`] the engine implements over its `ChatDocHandle` (import +
 //! persist doc AND cursor in one transaction — the C2 rule). Wire frames are
 //! the binary chat2 codec ([`crate::chat_frames`]), byte-compatible with
-//! `edge/src/chat-frames.ts`.
+//! `relay/src/chat-frames.ts`.
 //!
 //! Liveness discipline is inherited from `registry.rs` and its incidents:
 //! transport pings prove nothing about the DO; room health is judged only by
@@ -22,6 +22,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::chat_frames::{self as wire, frame_type};
+use crate::cipher::GroupKeySource;
 use crate::types::{StaticUrl, SyncError, UrlProvider};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -648,11 +649,15 @@ impl ChatClient {
         initial_cursor: u64,
         transport: Arc<dyn ChatTransport>,
     ) -> Result<Self, SyncError> {
-        Self::connect_via_relay(provider, sink, fetcher, device_id, initial_cursor, transport, None).await
+        Self::connect_via_relay(provider, sink, fetcher, device_id, initial_cursor, transport, None, None).await
     }
 
     /// [`Self::connect_via_transport`], asking the room for the relay layer when
     /// `relay` is given. Without it, every byte on the wire is as before.
+    ///
+    /// `group_key` seals every payload that leaves this device and opens the
+    /// ones that arrive; `None` (an unpaired device, dev mode) keeps the
+    /// pre-pairing behaviour of plain payloads.
     pub async fn connect_via_relay(
         provider: Arc<dyn UrlProvider>,
         sink: Arc<dyn ChatDocSink>,
@@ -661,6 +666,7 @@ impl ChatClient {
         initial_cursor: u64,
         transport: Arc<dyn ChatTransport>,
         relay: Option<crate::chat_relay::RelayHandle>,
+        group_key: Option<Arc<dyn GroupKeySource>>,
     ) -> Result<Self, SyncError> {
         let connector = Arc::new(WsBinConnector { url: provider });
         Self::connect_full(
@@ -672,6 +678,7 @@ impl ChatClient {
             ChatTuning::default(),
             Some(transport),
             relay,
+            group_key,
         )
         .await
     }
@@ -705,7 +712,44 @@ impl ChatClient {
         tuning: ChatTuning,
         transport: Option<Arc<dyn ChatTransport>>,
     ) -> Result<Self, SyncError> {
-        Self::connect_full(connector, sink, fetcher, device_id, initial_cursor, tuning, transport, None).await
+        Self::connect_with_transport_and_key(
+            connector,
+            sink,
+            fetcher,
+            device_id,
+            initial_cursor,
+            tuning,
+            transport,
+            None,
+        )
+        .await
+    }
+
+    /// [`Self::connect_with_transport`], with the group's key: every payload
+    /// this client sends is sealed with it, and every payload it receives is
+    /// opened with it.
+    pub(crate) async fn connect_with_transport_and_key(
+        connector: Arc<dyn BinConnector>,
+        sink: Arc<dyn ChatDocSink>,
+        fetcher: Arc<dyn CheckpointFetcher>,
+        device_id: &str,
+        initial_cursor: u64,
+        tuning: ChatTuning,
+        transport: Option<Arc<dyn ChatTransport>>,
+        group_key: Option<Arc<dyn GroupKeySource>>,
+    ) -> Result<Self, SyncError> {
+        Self::connect_full(
+            connector,
+            sink,
+            fetcher,
+            device_id,
+            initial_cursor,
+            tuning,
+            transport,
+            None,
+            group_key,
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -718,6 +762,7 @@ impl ChatClient {
         tuning: ChatTuning,
         transport: Option<Arc<dyn ChatTransport>>,
         relay: Option<crate::chat_relay::RelayHandle>,
+        group_key: Option<Arc<dyn GroupKeySource>>,
     ) -> Result<Self, SyncError> {
         let (events, _) = broadcast::channel(256);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -764,6 +809,7 @@ impl ChatClient {
             sync_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             checkpoint_gate: Arc::new(tokio::sync::Mutex::new(())),
             relay: relay.clone(),
+            group_key,
         };
         let task = tokio::spawn(actor.run(ready_tx));
 
@@ -1076,6 +1122,11 @@ struct Actor {
     checkpoint_gate: Arc<tokio::sync::Mutex<()>>,
     /// Some: ask for the relay layer, and hand its frames here.
     relay: Option<crate::chat_relay::RelayHandle>,
+    /// The group's key, when this device is paired: every payload that
+    /// crosses the wire is sealed with it and nothing else (`crates/sync/src/cipher.rs`).
+    /// `None` (an unpaired device, dev mode) means the payloads travel in the
+    /// clear, as they did before pairing existed.
+    group_key: Option<Arc<dyn GroupKeySource>>,
     /// False until the first backfill of THIS client instance completes.
     /// (Continuity is instance-scoped: a host that restores an older doc
     /// snapshot must construct a fresh `ChatClient` — C3 wiring contract.)
@@ -1104,6 +1155,24 @@ enum Waited {
 }
 
 impl Actor {
+    /// Seal a payload for the wire. Without a group key it passes through
+    /// unchanged (an unpaired device, dev mode).
+    fn seal(&self, bytes: &[u8]) -> Result<Vec<u8>, SyncError> {
+        crate::cipher::seal_with(self.group_key.as_deref(), bytes)
+            .map_err(|err| SyncError::Protocol(format!("chat2: seal failed: {err}")))
+    }
+
+    /// Open a payload that arrived.
+    ///
+    /// A payload that isn't a sealed envelope is a protocol error, never a
+    /// fallback: in a paired group every payload is sealed, so accepting a
+    /// plain one would put content on the wire in the clear — and a device
+    /// that cannot read what the room holds would silently diverge.
+    fn open(&self, bytes: &[u8]) -> Result<Vec<u8>, SyncError> {
+        crate::cipher::open_with(self.group_key.as_deref(), bytes)
+            .map_err(|err| SyncError::Protocol(format!("chat2: open failed: {err}")))
+    }
+
     async fn run(mut self, ready: oneshot::Sender<Result<(), SyncError>>) {
         let mut ready = Some(ready);
         let mut backoff = BACKOFF_BASE;
@@ -1530,11 +1599,17 @@ impl Actor {
                     }
                 }
             };
-            if let Some(bytes) = bytes
-                && let Err(err) = self.sink.apply_checkpoint(&bytes, state.checkpoint_seq)
-            {
-                tracing::warn!(error = %err, "chat2: checkpoint import failed");
-                return SessionEnd::Reconnect;
+            // The checkpoint is the whole chat's bytes: it arrives sealed,
+            // and a checkpoint this device cannot open is not imported.
+            if let Some(bytes) = bytes {
+                let Ok(bytes) = self.open(&bytes) else {
+                    tracing::warn!("chat2: a checkpoint arrived that this device cannot open");
+                    return SessionEnd::Reconnect;
+                };
+                if let Err(err) = self.sink.apply_checkpoint(&bytes, state.checkpoint_seq) {
+                    tracing::warn!(error = %err, "chat2: checkpoint import failed");
+                    return SessionEnd::Reconnect;
+                }
             }
             drop(gate);
             let mut shared = lock(&self.shared);
@@ -1852,12 +1927,15 @@ impl Actor {
         if !ensure_durable(&self.shared, self.sink.as_ref(), &push) {
             return false;
         }
+        let Ok(bytes) = self.seal(&push.bytes) else {
+            return false;
+        };
         let frame = wire::encode(
             self.push_kind(),
             &wire::PushHeader {
                 batch_id: &push.batch_id,
             },
-            &push.bytes,
+            &bytes,
         );
         pipe.tx.send(frame).await.is_ok()
     }
@@ -1921,6 +1999,7 @@ impl Actor {
             && failing_for < QUEUE_HOLD_WHILE_DIALING
             && self.relay.as_ref().is_some_and(|relay| relay.queue_pushes());
         let flags = self.flags.clone();
+        let group_key = self.group_key.clone();
         let task = tokio::spawn(async move {
             let batches: Vec<PendingPush> = if hold_for_queue {
                 Vec::new()
@@ -1931,7 +2010,13 @@ impl Actor {
                 if !ensure_durable(&shared, sink.as_ref(), &push) {
                     break;
                 }
-                match transport.push(push.batch_id, push.bytes).await {
+                // The room stores what it is given: the payload leaves
+                // sealed, or it leaves readable by the relay.
+                let Ok(bytes) = crate::cipher::seal_with(group_key.as_deref(), &push.bytes)
+                else {
+                    break;
+                };
+                match transport.push(push.batch_id, bytes).await {
                     Ok(ack) => {
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&ack) {
                             if let (Some(b), Some(seq)) = (v["batchId"].as_str(), v["seq"].as_u64())
@@ -2064,11 +2149,20 @@ impl Actor {
                         .await;
                         match fetched {
                             Ok(Ok((_gate, bytes))) => {
-                                if let Some(bytes) = bytes
-                                    && sink.apply_checkpoint(&bytes, state.checkpoint_seq).is_err()
-                                {
-                                    busy.store(false, Relaxed);
-                                    return;
+                                // The checkpoint arrives sealed; open it
+                                // before the doc sees it.
+                                if let Some(bytes) = bytes {
+                                    let Ok(bytes) =
+                                        crate::cipher::open_with(group_key.as_deref(), &bytes)
+                                    else {
+                                        tracing::warn!("chat2: a checkpoint arrived that this device cannot open");
+                                        busy.store(false, Relaxed);
+                                        return;
+                                    };
+                                    if sink.apply_checkpoint(&bytes, state.checkpoint_seq).is_err() {
+                                        busy.store(false, Relaxed);
+                                        return;
+                                    }
                                 }
                                 if relay_client {
                                     let mut sh = lock(&shared);
@@ -2117,7 +2211,15 @@ impl Actor {
                             let sh = lock(&shared);
                             !was_live || sh.http_replay_epoch != replay_epoch || sh.needs_checkpoint
                         };
-                        apply_remote_row(&shared, sink.as_ref(), &frame.payload, row.seq, replay);
+                        // Rows arrive sealed; open them before the doc sees
+                        // them.
+                        let Ok(bytes) = crate::cipher::open_with(group_key.as_deref(), &frame.payload)
+                        else {
+                            tracing::warn!("chat2: a row arrived that this device cannot open");
+                            busy.store(false, Relaxed);
+                            return;
+                        };
+                        apply_remote_row(&shared, sink.as_ref(), &bytes, row.seq, replay);
                         applied = true;
                     }
                     frame_type::ROWS_DONE => {
@@ -2220,12 +2322,15 @@ impl Actor {
             if !ensure_durable(&self.shared, self.sink.as_ref(), &push) {
                 return false;
             }
+            let Ok(bytes) = self.seal(&push.bytes) else {
+                return false;
+            };
             let frame = wire::encode(
                 self.push_kind(),
                 &wire::PushHeader {
                     batch_id: &push.batch_id,
                 },
-                &push.bytes,
+                &bytes,
             );
             if pipe.tx.send(frame).await.is_err() {
                 return false;
@@ -2252,6 +2357,13 @@ impl Actor {
                 let Ok(row) = serde_json::from_value::<wire::RowHeader>(frame.header) else {
                     return false;
                 };
+                // The room's rows are sealed: open them before they touch the
+                // doc, and refuse a row that isn't sealed rather than
+                // importing content the relay could read.
+                let Ok(bytes) = self.open(&frame.payload) else {
+                    tracing::warn!("chat2: a row arrived that this device cannot open");
+                    return false;
+                };
                 // Own-device rows can still arrive (live relay of a racing
                 // second socket, or a server that ignored excludeOwn) — Loro
                 // re-import is a no-op; the cursor advance is what matters.
@@ -2264,7 +2376,7 @@ impl Actor {
                 apply_remote_row(
                     &self.shared,
                     self.sink.as_ref(),
-                    &frame.payload,
+                    &bytes,
                     row.seq,
                     replay,
                 );

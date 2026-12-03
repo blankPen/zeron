@@ -633,7 +633,7 @@ async fn chat_config_selects_the_run_harness() {
 }
 
 /// Live-edge variant: the same convergence through a real workspace room. Requires
-/// the TS edge (`wrangler dev` in `edge/` with AUTH_MODE=dev):
+/// a real relay (`npm start` in `relay/`):
 ///
 /// ```sh
 /// ZERON_EDGE_WS=ws://127.0.0.1:8787 cargo test -p zeron-engine -- --ignored

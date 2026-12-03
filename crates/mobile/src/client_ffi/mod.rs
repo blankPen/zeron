@@ -12,7 +12,9 @@
 //! (`snapshot()` / `subscribe()`), never over FFI.
 
 pub(crate) mod companions;
+mod pairing;
 mod providers;
+pub use pairing::*;
 pub use providers::UsageWindowInfo;
 mod session;
 mod voice;
@@ -47,7 +49,7 @@ pub trait UploadProgress: Send + Sync {
     fn on_progress(&self, fraction: f64);
 }
 
-async fn on_runtime<T, F>(fut: F) -> CoreResult<T>
+pub(crate) async fn on_runtime<T, F>(fut: F) -> CoreResult<T>
 where
     F: std::future::Future<Output = Result<T, zc::ClientError>> + Send + 'static,
     T: Send + 'static,
@@ -568,10 +570,10 @@ impl CoreClient {
 
 // ── static helpers ─────────────────────────────────────────────────────────
 
-/// Production edge base URL.
+/// The relay's default address (deployments override it with their own).
 #[uniffi::export]
 pub fn auth_production_edge_url() -> String {
-    zc::auth::PRODUCTION_EDGE_URL.to_owned()
+    zc::auth::DEFAULT_RELAY_URL.to_owned()
 }
 
 /// OAuth callback scheme (`zeron`).

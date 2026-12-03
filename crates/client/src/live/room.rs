@@ -757,6 +757,9 @@ pub(crate) struct RoomDeps {
     pub journaled: i64,
     /// Holds the first join until the platform has said whether there's a network.
     pub path: super::path_gate::PathGate,
+    /// The group's key, when this device holds one: every payload the room
+    /// carries is sealed with it, so the relay stores ciphertext only.
+    pub group_key: Option<Arc<dyn zeron_sync::cipher::GroupKeySource>>,
 }
 
 impl Room {
@@ -917,6 +920,7 @@ impl Room {
                     cursor,
                     http.clone(),
                     relay.clone(),
+                    deps.group_key.clone(),
                 );
                 let result = tokio::select! {
                     _ = cancel.cancelled() => return,

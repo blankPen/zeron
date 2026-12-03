@@ -35,6 +35,7 @@ zeron-visual-gpu.workspace = true
 zeron-doc.workspace = true
 zeron-proto.workspace = true
 zeron-client.workspace = true
+rand_core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
@@ -42,3 +43,6 @@ zeron-syntax.workspace = true
 zatex = { workspace = true, features = ["bundled"] }
 thiserror.workspace = true
 zeron-term.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

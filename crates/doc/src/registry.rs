@@ -17,7 +17,7 @@
 //! ack anything: its writes fold straight into `authoritative` and `pending`
 //! stays empty.
 //!
-//! The merge function [`apply_op`] mirrors `edge/src/registry-core.ts` 1:1 —
+//! The merge function [`apply_op`] mirrors `relay/src/registry-core.ts` 1:1 —
 //! the shared test vectors live in both files; change them together. The
 //! typed API mirrors the old `WorkspaceDoc` surface so `WorkspaceHost` is a
 //! drop-in swap.
@@ -96,7 +96,7 @@ impl HlcClock {
     }
 }
 
-// ── rows and ops (wire-compatible with edge/src/registry-core.ts) ───────────
+// ── rows and ops (wire-compatible with relay/src/registry-core.ts) ───────────
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,7 +182,7 @@ impl RowOp {
 }
 
 /// Apply one op to a row — the 1:1 mirror of `applyOp` in
-/// `edge/src/registry-core.ts`. Returns the new row (`None` only for an
+/// `relay/src/registry-core.ts`. Returns the new row (`None` only for an
 /// `update` on a missing row) and whether anything changed.
 pub fn apply_op(row: Option<&RegistryRow>, op: &RowOp) -> (Option<RegistryRow>, bool) {
     if op.op == OpKind::Delete {
@@ -368,7 +368,7 @@ pub fn coalesce_ops(a: &RowOp, b: &RowOp) -> Option<RowOp> {
 }
 
 /// Per-op serialized budget — the 1:1 mirror of `MAX_OP_BYTES` in
-/// `edge/src/registry-core.ts`; `validateOp` rejects (and with it the whole
+/// `relay/src/registry-core.ts`; `validateOp` rejects (and with it the whole
 /// batch) any op whose `JSON.stringify` is longer.
 pub const MAX_OP_BYTES: usize = 16 * 1024;
 
@@ -380,7 +380,7 @@ fn fits_op_budget(op: &RowOp) -> bool {
 }
 
 /// The `sessions` fields the room's push notifications switch on
-/// (`notificationFor` in `edge/src/push-notify.ts`): the status indicator
+/// (`notificationFor` in the retired edge's `push-notify.ts`): the status indicator
 /// and the completed-turn marker. `updatedAt` only gates staleness, so the
 /// 10 s keepalive touch differs from its predecessor only there.
 fn session_signal(op: &RowOp) -> (Option<&Value>, Option<&Value>) {
@@ -1027,7 +1027,7 @@ impl RegistryDoc {
     /// via [`coalesce_ops`]; returns how many ops were folded away.
     ///
     /// The room treats a batch as a unit (`applyPushBatch` in
-    /// `edge/src/registry-room.ts`): validated and committed atomically,
+    /// `relay/src/registry-room.ts`): validated and committed atomically,
     /// one seq and one rows broadcast, and push notifications derived from
     /// each `sessions` row before vs after the WHOLE batch, labelled from the
     /// chat row after it. So:
