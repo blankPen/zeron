@@ -55,10 +55,21 @@ local locale = require("@self/locale")
 
 local M = {}
 
--- A compact row's height (its leading slot's), a regular one's (two
--- lines), and how far an icon beside a name sits from its line's middle
--- (an icon is taller than a name's capitals: centred, it reads low).
-M.SLOT, M.TALL, M.OPTICAL = 30, 46, -0.5
+-- A compact row's height (its leading slot's), and how far an icon beside
+-- a name sits from its line's middle (an icon is taller than a name's
+-- capitals: centred, it reads low).
+M.SLOT, M.OPTICAL = 30, -0.5
+
+-- A session card: three lines (where it runs, its title, what it works
+-- on) with the gaps between them, the way the app's lists of threads
+-- read: the project and its name above, the title the row's own, the
+-- branch and the agent's mark under it. (The measures are T3Code's card's,
+-- as its screenshot gives them: a tile as tall as the line it sits in, a
+-- title a quarter taller than the name above it, a branch the name's own
+-- size, and roomy gaps.)
+M.CARD_WHERE, M.CARD_TITLE, M.CARD_BRANCH = 18, 22, 15
+-- The gap between two lines, and the card's own inset above and below.
+M.CARD_GAP, M.CARD_PAD = 8, 8
 
 -- The session a row shows, as far as it reads it.
 export type Session = {
@@ -118,6 +129,39 @@ end
 
 function M.hint(text: string | () -> string): Node
 	return ui.text { text, shrink = 0, text_size = "$font.size.xs", color = "$text.tertiary", tabular = true }
+end
+
+-- A session's title, as a card's headline: bigger than a line's, and
+-- always read as one (the card's own line, one weight, as T3Code's card
+-- reads it). It is cut to "…" where it doesn't fit, as T3Code's card
+-- cuts its title.
+function M.headline(text: string | () -> string): Node
+	return ui.text {
+		text,
+		grow = 1,
+		min_w = 0,
+		truncate = true,
+		text_size = "$font.size.lg",
+		weight = "$font.weight.semibold",
+		color = "$text.primary",
+	}
+end
+
+-- A session's title: a line's own in the compact rows, the card's
+-- headline in the regular ones.
+function M.title(cur: () -> Session, strong: () -> boolean, compact: () -> boolean, primary: boolean?): Node
+	return ui.presence(function(): string
+		return if compact() then "line" else "card"
+	end, function(kind: string): Node
+		if kind == "line" then
+			return M.label(function(): string
+				return cur().title
+			end, strong, nil, nil, if primary then "$text.primary" else nil)
+		end
+		return M.headline(function(): string
+			return cur().title
+		end)
+	end)
 end
 
 -- Its harness's mark, faint unless the session asks to be seen; an agent
@@ -194,7 +238,9 @@ function M.when(s: Session): string
 end
 
 -- Its corner at rest: its state's glyph, else how long ago it moved.
-function M.standing(cur: () -> Session): Node
+-- (With `word`: the state's glyph and its name beside it, as T3Code's
+-- cards read their corner — "✓ Done".)
+function M.standing(cur: () -> Session, word: (() -> boolean)?): Node
 	return ui.presence(function(): string
 		return cur().status or "time"
 	end, function(kind: string): Node
@@ -203,7 +249,23 @@ function M.standing(cur: () -> Session): Node
 				return M.when(cur())
 			end)
 		end
-		return M.state(kind :: status.Kind)
+		if not word or not word() then
+			return M.state(kind :: status.Kind)
+		end
+		return ui.row {
+			shrink = 0,
+			gap = "$space.1",
+			items = "center",
+			M.state(kind :: status.Kind),
+			ui.text {
+				function(): string
+					return status.KINDS[kind :: status.Kind].label
+				end,
+				shrink = 0,
+				text_size = "$font.size.sm",
+				color = `$zeron.status.{kind}`,
+			},
+		}
 	end)
 end
 
@@ -228,6 +290,9 @@ export type CornerProps = {
 	-- What the pointer finds there (archive, unarchive); nil, the corner
 	-- stays as it is under the pointer.
 	action: Node?,
+	-- Whether the state names itself beside its glyph (the cards); the
+	-- compact rows' corner keeps the glyph alone.
+	word: (() -> boolean)?,
 }
 
 -- The corner as a row wears it: its state (or time) at rest; under the
@@ -254,7 +319,7 @@ function M.Corner(props: CornerProps): Node
 				return if (action ~= nil and hovered:get()) or jump() ~= nil then 0 else 1
 			end,
 			pointer_events = "none",
-			M.standing(props.cur),
+			M.standing(props.cur, props.word),
 		},
 		ui.show(
 			function(): boolean
@@ -446,9 +511,10 @@ function M.groups_by(by: any, level: string): boolean
 	return table.find(M.levels(by), level) ~= nil
 end
 
--- Where a session runs, as its second line says it: what its groups don't
+-- Where a session runs, as a second line says it: what its groups don't
 -- (by project, its device; by device, its project; by both, nothing; one
--- list, both).
+-- list, both). (Zeron v2's sidebar asks for this: it lays its sessions out
+-- in one page, a line and a second line under it.)
 function M.where(project: string?, device: string?, by: any): string?
 	local p = if M.groups_by(by, "project") then nil else project
 	local d = if M.groups_by(by, "device") then nil else device
@@ -457,8 +523,8 @@ function M.where(project: string?, device: string?, by: any): string?
 	end
 	return p or d
 end
--- Regular's second line: where it runs (`location` shown), then its branch
--- (`branch_shown`).
+-- A second line as one string: where it runs (`location` shown), then its
+-- branch (`branch_shown`). (Zeron v2's, as above.)
 function M.detail(project: string?, device: string?, branch: string?, by: any, location: boolean, branch_shown: boolean): string
 	local parts: { string } = {}
 	local where = M.where(project, device, by)
@@ -471,11 +537,11 @@ function M.detail(project: string?, device: string?, branch: string?, by: any, l
 	return table.concat(parts, " · ")
 end
 
--- Regular's second line: where it runs, and on what (its branch's glyph
--- leading while `branch` shows); there while `shown` (regular, with
+-- A second line under a title: where it runs, and on what (its branch's
+-- glyph leading while `branch` shows); there while `shown` (a row with
 -- something to say), faded in and out (`wrap`: the caller's fade, the
--- sidebar's with its rail). It sits `PULL` up under the title.
-M.PULL = -8
+-- sidebar's with its rail). (Zeron v2's rows draw one, as above: the
+-- default's own rows are cards, and fold this line into the card.)
 function M.second_line(
 	text: () -> string,
 	branch: () -> boolean,
@@ -504,6 +570,49 @@ function M.second_line(
 		end), { duration = 160 })
 	end
 	return ui.row(props)
+end
+
+-- A session card's context: where it runs (the project's name, or the
+-- device's when the project is the group's above it), its branch, and the
+-- device (when the project stands above it).
+function M.card_lines(
+	project: string?,
+	device: string?,
+	branch: string?,
+	by: any,
+	location: boolean,
+	branch_shown: boolean
+): (string, string, string)
+	local where, on, machine = "", "", ""
+	local by_project = M.groups_by(by, "project")
+	local by_device = M.groups_by(by, "device")
+	if location then
+		if not by_project then
+			where = project or ""
+		end
+		if not by_device then
+			if where == "" then
+				where = device or ""
+			else
+				machine = device or ""
+			end
+		end
+	end
+	if branch_shown then
+		on = branch or ""
+	end
+	return where, on, machine
+end
+
+-- The card's last line: its branch, and the device it runs on.
+function M.card_under(branch: string, device: string): string
+	if branch == "" then
+		return device
+	end
+	if device == "" then
+		return branch
+	end
+	return `{branch} · {device}`
 end
 
 -- "Show N more" / "Show less": its chevron where a row's mark stands, its
@@ -783,30 +892,175 @@ export type RowProps = {
 	-- the sidebar's session menu, where the caller has it.
 	menu: (() -> { any }?)?,
 	-- The sidebar's density and details: compact (a line), else regular (a
-	-- second line under the title while `detail` says something: where it
-	-- runs, `branch` its branch's glyph leading); its project's tile beside
-	-- its title while `title_lead_shown`.
+	-- card: where it runs above its title, what it works on under it); its
+	-- project's tile on the card's first line while `title_lead_shown`.
 	compact: (() -> boolean)?,
-	detail: (() -> string)?,
+	-- The card's first line: where it runs (the project's name, or the
+	-- device's).
+	where: (() -> string)?,
+	-- The card's last line: what it works on (its branch, and the device).
+	under: (() -> string)?,
 	branch: (() -> boolean)?,
 	title_lead: Node?,
 	title_lead_shown: (() -> boolean)?,
 	-- What leads it instead of its harness's mark (a port's glyph).
 	lead: Node?,
-	-- What the pointer finds in its corner (archive), as the sidebar's rows.
-	action: Node?,
+	-- What the pointer finds in its corner (archive), as the sidebar's rows
+	-- (made afresh for each of the row's two corners).
+	action: (() -> Node?)?,
 	-- Its title in the primary ink at rest (a settings page's rows, read as
 	-- its other rows are), not the sidebar's quieter one.
 	primary: boolean?,
 }
 
--- A session row's height as the sidebar's density makes it: compact, or
--- with nothing for a second line, one line; else two.
-function M.row_h(compact: boolean, detail: string?): number
-	if compact or detail == nil or detail == "" then
+-- A session row's height as the sidebar's density and the card it wears make
+-- it: the full card (its three lines) while it is regular, the small card
+-- (its two, the archived rows') while it is regular and not given the full
+-- one, one line while it is compact.
+function M.row_h(compact: boolean, card: boolean, under: string, mark: boolean): number
+	if compact then
 		return M.SLOT
 	end
-	return M.TALL
+	local h = M.CARD_PAD * 2 + M.CARD_GAP + M.CARD_WHERE + M.CARD_TITLE
+	if card and (under ~= "" or mark) then
+		h += M.CARD_GAP + M.CARD_BRANCH
+	end
+	return h
+end
+
+export type CardProps = {
+	-- Its title (the card's headline).
+	title: Node,
+	-- Its project's tile, where it shows: the card's first line, or the
+	-- compact rows' beside their title.
+	tile: (() -> Node)?,
+	-- Where it runs (the project's name, or the device's).
+	where: () -> string,
+	-- What it works on (its branch, and the device).
+	under: () -> string,
+	-- Whether its branch shows (its glyph leads the last line).
+	branch: () -> boolean,
+	-- Its corner: its state, or how long ago it moved. The card's first
+	-- line has it; the compact rows, the title's line.
+	corner: () -> Node,
+	-- The agent's mark: at the full card's last corner, or at the small
+	-- card's title's end.
+	mark: (() -> Node)?,
+	mark_shown: (() -> boolean)?,
+	-- What else stands on the title's line (a pull request, subagents).
+	extra: { Node }?,
+	-- The compact rows: one line, the title's.
+	compact: () -> boolean,
+	-- Whether this session wears the full card (its branch line and the
+	-- agent's mark at its corner): it does unless told the small card
+	-- (its title and where it runs), as the archived rows are.
+	card: (() -> boolean)?,
+}
+
+-- A session card: where it runs, its title, what it works on. The full card
+-- (the three lines) unless the caller gives the small one (the two), as the
+-- archived rows' does.
+function M.Card(props: CardProps): Node
+	local compact = props.compact
+	local card = props.card or function(): boolean
+		return true
+	end
+	local where, under = props.where, props.under
+	local mark_shown = props.mark_shown or function(): boolean
+		return props.mark ~= nil
+	end
+	-- Its tile: the card's first line's, or the compact rows' beside its
+	-- title.
+	local function tile(): Node
+		return if props.tile then props.tile() else ui.div { shrink = 0 }
+	end
+	-- The title's line: its title, what else stands there (a pull request,
+	-- subagents), and, the compact rows', its tile and corner.
+	local line: { any } = {
+		ui.show(compact, tile),
+		props.title,
+	}
+	for _, node in props.extra or {} do
+		if node then
+			table.insert(line, node)
+		end
+	end
+	table.insert(line, ui.show(function(): boolean
+		return compact()
+	end, props.corner()))
+	-- (The small card's mark, at the title's end: the full card's is at its
+	-- last corner.)
+	table.insert(line, ui.show(function(): boolean
+		return not compact() and not card()
+	end, function(): Node
+		if props.mark then
+			return ui.show(mark_shown, props.mark())
+		end
+		return ui.div { shrink = 0 }
+	end))
+	return ui.column {
+		w_full = true,
+		gap = "$space.1",
+		-- The card's first line: where it runs (its project's tile and
+		-- name), and its corner.
+		ui.show(function(): boolean
+			return not compact()
+		end, function(): Node
+			return ui.row {
+				w_full = true,
+				h = M.CARD_WHERE,
+				mt = ui.raw(M.CARD_PAD, "the card's own inset above its first line"),
+				pr = "$space.2",
+				gap = "$space.1",
+				items = "center",
+				tile(),
+				-- Its name in the line's keeping, so its corner stands at
+				-- the card's inset (as its mark does under it).
+				FadeText {
+					where,
+					grow = 1,
+					min_w = 0,
+					text_size = "$font.size.sm",
+					color = "$text.secondary",
+				},
+				props.corner(),
+			}
+		end),
+		-- Its title, the row's own line (the compact rows keep their tile
+		-- and corner here).
+		ui.row {
+			grow = 1,
+			min_w = 0,
+			h = function(): number
+				return if compact() then M.SLOT else M.CARD_TITLE
+			end,
+			pr = "$space.2",
+			items = "center",
+			table.unpack(line),
+		},
+		-- The card's last line: what it works on (its branch's glyph
+		-- leading), and the agent's mark at its corner. The full card's
+		-- only: the small card folds it into its title's line.
+		ui.show(function(): boolean
+			return not compact() and card() and (under() ~= "" or mark_shown())
+		end, ui.row {
+			w_full = true,
+			h = M.CARD_BRANCH,
+			mb = ui.raw(M.CARD_PAD, "the card's own inset under its last line"),
+			pr = "$space.2",
+			gap = "$space.1",
+			items = "center",
+			ui.show(props.branch, ui.div { color = "$text.tertiary", Icon { name = "git-branch", size = 11 } }),
+			FadeText {
+				under,
+				grow = 1,
+				min_w = 0,
+				text_size = "$font.size.sm",
+				color = "$text.secondary",
+			},
+			if props.mark then ui.show(mark_shown, props.mark()) else ui.div { shrink = 0 },
+		}),
+	}
 end
 
 -- A session's row: its harness's mark, its title (strong while it's in a
@@ -828,31 +1082,30 @@ function M.Row(props: RowProps): Node
 	local compact = props.compact or function(): boolean
 		return true
 	end
-	local detail = props.detail or function(): string
+	-- Whether it wears the full card: a session does, as T3Code's cards do
+	-- (its corner a state's word or a time). The small card is the archived
+	-- rows', which the sidebar gives `card = false`.
+	local function card(): boolean
+		return true
+	end
+	-- The card's context: where it runs, and what it works on.
+	local where = props.where or function(): string
 		return ""
 	end
-	local function second_shown(): boolean
-		return not compact() and detail() ~= ""
+	local under = props.under or function(): string
+		return ""
 	end
-	local title: Node = M.label(function(): string
-		return cur().title
-	end, strong, nil, nil, if props.primary then "$text.primary" else nil)
-	if props.title_lead then
-		title = ui.row {
-			grow = 1,
-			min_w = 0,
-			gap = "$zeron.space.tight",
-			items = "center",
-			ui.show(props.title_lead_shown or function(): boolean
-				return true
-			end, ui.div { shrink = 0, y = M.OPTICAL, props.title_lead }),
-			title,
-		}
-	end
+	local title: Node = ui.row {
+		class = "session-title",
+		grow = 1,
+		min_w = 0,
+		items = "center",
+		M.title(cur, strong, compact, props.primary),
+	}
 	local body = M.Frame {
 		class = props.class,
 		h = function(): number
-			return M.row_h(compact(), detail())
+			return M.row_h(compact(), card(), under(), harness() and props.lead == nil)
 		end,
 		name = props.name or function(): string
 			return cur().title
@@ -860,7 +1113,11 @@ function M.Row(props: RowProps): Node
 		hovered = hovered,
 		selected = props.selected,
 		on_click = props.on_click,
-		leads = harness,
+		-- (Its slot holds its harness in the compact rows; the cards keep
+		-- the mark at their own corner instead.)
+		leads = function(): boolean
+			return compact() and harness()
+		end,
 		-- (A row of something else, a port's: its own glyph there.)
 		lead = props.lead or M.mark(cur, strong),
 		indent = if tree
@@ -869,29 +1126,45 @@ function M.Row(props: RowProps): Node
 				return if t then M.gutter(t) else 0
 			end
 			else nil,
-		words = ui.column {
-			w_full = true,
-			gap = "$zeron.space.hair",
-			M.line(
-				ui.row {
-					class = "session-title",
-					grow = 1,
-					min_w = 0,
-					items = "center",
-					title,
-				},
+		words = M.Card {
+			title = title,
+			-- (Its project's tile, on the card's first line; the compact
+			-- rows keep it beside the title.)
+			tile = if props.title_lead
+				then function(): Node
+					return ui.show(props.title_lead_shown or function(): boolean
+						return true
+					end, ui.div { shrink = 0, y = M.OPTICAL, props.title_lead })
+				end
+				else nil,
+			where = where,
+			under = under,
+			branch = props.branch or function(): boolean
+				return false
+			end,
+			corner = function(): Node
+				return M.Corner {
+					cur = cur,
+					hovered = hovered,
+					jump = props.jump,
+					action = if props.action then props.action() else nil,
+				}
+			end,
+			-- (The agent's mark, at the card's last corner; the small card's
+			-- at its title's end.)
+			mark = if props.lead then nil else function(): Node
+				return M.mark(cur, strong)
+			end,
+			mark_shown = function(): boolean
+				return harness() and props.lead == nil
+			end,
+			extra = {
 				M.subagents(function(): number
 					return cur().subagents or 0
 				end),
-				M.Corner { cur = cur, hovered = hovered, jump = props.jump, action = props.action }
-			),
-			-- Pulled up under the title: the line's own inset is the row's.
-			ui.div {
-				mt = ui.raw(M.PULL, "up a row's inset, under the title"),
-				M.second_line(detail, props.branch or function(): boolean
-					return false
-				end, second_shown),
 			},
+			card = card,
+			compact = compact,
 		},
 	}
 	-- (As the sidebar's rows take theirs: the row inside its ring.)

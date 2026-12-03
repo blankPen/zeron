@@ -106,6 +106,14 @@ struct DocPartJson {
     source_chat_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_title: Option<String>,
+    /// A `/btw` fork's clean view: the doc keeps the copied history for the
+    /// model, but the UI starts below the seam.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clean: Option<bool>,
+    /// What the source was doing when a `/btw` fork was cut (additive):
+    /// model-only context carried on the seam, never shown as transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress: Option<String>,
     /// Provider switch seam (`kind: "switch"`, additive): display names of
     /// the provider before and after.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,11 +285,15 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
             id,
             source_chat_id,
             source_title,
+            clean,
+            progress,
         } => DocPartJson {
             id: id.clone(),
             kind: "fork".into(),
             source_chat_id: Some(source_chat_id.clone()),
             source_title: Some(source_title.clone()),
+            clean: clean.then_some(true),
+            progress: progress.clone(),
             ..Default::default()
         },
         MessagePart::Switch {
@@ -373,6 +385,8 @@ fn from_doc_part(p: DocPartJson) -> MessagePart {
             id: p.id,
             source_chat_id: p.source_chat_id.unwrap_or_default(),
             source_title: p.source_title.unwrap_or_default(),
+            clean: p.clean.unwrap_or(false),
+            progress: p.progress,
         },
         "switch" => MessagePart::Switch {
             id: p.id,
@@ -1654,6 +1668,12 @@ fn push_part(parts: &LoroList, part: &MessagePart) -> Result<(), DocError> {
             map.insert(key, value.as_str())?;
         }
     }
+    if let Some(clean) = doc_part.clean {
+        map.insert("clean", clean)?;
+    }
+    if let Some(progress) = &doc_part.progress {
+        map.insert("progress", progress.as_str())?;
+    }
     if let Some(output) = &doc_part.output {
         map.insert("output", output.as_str())?;
     }
@@ -2747,6 +2767,8 @@ mod tests {
             id: "fork:side".into(),
             source_chat_id: "main".into(),
             source_title: "Main conversation".into(),
+            clean: true,
+            progress: Some("The source is still running.".into()),
         };
         doc.push_message(&SessionMessageEntry {
             duration_ms: None,

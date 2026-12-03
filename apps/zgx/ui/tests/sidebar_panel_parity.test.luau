@@ -4,7 +4,7 @@
 -- row with the same data (Tidy the tests: on this computer, in Atlas, no
 -- branch), and its group's header matches the sidebar's: height, where
 -- its title starts (its mark, its project's tile, its tree's gutter), its
--- second line's words, its header's tile. On the shell in
+-- card's words, its header's tile. On the shell in
 -- ui/shell_fixture.luau, the sidebar's view as the shell publishes it.
 
 local SIDE = "#shell-sidebar"
@@ -33,18 +33,19 @@ end
 -- what's in it, each where it stands from the row's left edge: its glyphs
 -- (`img`) and its words, all but its title and its corner's time (what
 -- differs between two sessions). (A sidebar row's title is its label, which
--- the tree doesn't repeat; where its words start shows in its second line.)
+-- the tree doesn't repeat; where its words start shows in its card's
+-- last line.)
 type Row = { h: number, inside: string }
 local function row(app: any, scope: string, label: string, title: string?): Row?
 	local tree = app:tree(`{scope} >> role:button "{label}"`)
 	local h: number? = nil
-	local left = 0
+	local left, right = 0, 0
 	local parts: { string } = {}
 	for line in tree:gmatch("[^\n]+") do
 		local x, w, hh = line:match(" (%-?%d+),%-?%d+ (%d+)x(%d+)")
 		if h == nil then
 			if x then
-				h, left = tonumber(hh), tonumber(x) :: number
+				h, left, right = tonumber(hh), tonumber(x) :: number, (tonumber(x) :: number) + (tonumber(w) :: number)
 			end
 		elseif x and (tonumber(w) :: number) > 0 then
 			local at = (tonumber(x) :: number) - left
@@ -56,7 +57,12 @@ local function row(app: any, scope: string, label: string, title: string?): Row?
 					table.insert(parts, `"{words}"@{at}`)
 				end
 			elseif line:find(" img ", 1, true) then
-				table.insert(parts, `img@{at}`)
+				-- (The card's last line puts the agent's mark at its corner,
+				-- in the row's width's keeping: the sidebar's row and the
+				-- panel's are of different widths.)
+				if (tonumber(x) :: number) + (tonumber(w) :: number) < right - 40 then
+					table.insert(parts, `img@{at}`)
+				end
 			end
 		end
 	end
@@ -92,10 +98,10 @@ test("every sidebar view option draws a side chat's row and group header as the 
 				local p = row(app, PANEL, "Open side chat Look into the flake", "Look into the flake")
 				expect(`{case}: rows {s ~= nil} {p ~= nil}`).to_be(`{case}: rows true true`)
 				local sr, pr = s :: Row, p :: Row
-				-- Height: the same density, the same second line.
+				-- Height: the same density, the same card's lines.
 				expect(`{case} height {pr.h}`).to_be(`{case} height {sr.h}`)
 				-- What it shows, where: its mark, its project's tile, its
-				-- second line's words (where its title's words start).
+				-- card's words (where its title's words start).
 				expect(`{case}: {pr.inside}`).to_be(`{case}: {sr.inside}`)
 				-- Its groups' headers at each level: there or not, their tiles
 				-- shown or not, an inner one a step in.

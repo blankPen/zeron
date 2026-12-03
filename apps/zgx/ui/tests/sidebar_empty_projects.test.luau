@@ -190,7 +190,7 @@ end)
 
 test("many empty projects opened: the list builds only the rows in view", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 700)
+	app:resize(1200, 900)
 	app:frames(30)
 	app:command("many_empty_projects")
 	app:frames(30)
@@ -239,7 +239,7 @@ test("the row reads Empty, a stack of project tiles (at most 5), and the count",
 
 	-- Sixty: the stack stops at five, the word and the count whole.
 	app = mount("shell_fixture.luau")
-	app:resize(1200, 700)
+	app:resize(1200, 900)
 	app:frames(30)
 	app:command("many_empty_projects")
 	app:frames(30)

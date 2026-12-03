@@ -52,12 +52,14 @@ export type Props = {
 -- Kept across launches, but the session open (the route's) and the places
 -- (the engine's).
 local shared = {
-	compact = ui.persist("shell_sidebar_compact", true),
+	compact = ui.persist("shell_sidebar_compact", false),
 	-- How it groups, as levels in order (`{ "project", "device" }`: by
 	-- project, then device; none, one list). By project, then device, until
 	-- changed. Kept as one choice before ("project"): read and kept as its
 	-- levels from now (below).
-	organize = ui.persist("shell_sidebar_organize", { "project", "device" } :: any),
+	-- (Zeron v4: one list of session cards, each carrying its project: the
+	-- tree is there to be asked for, in Organize.)
+	organize = ui.persist("shell_sidebar_organize", {} :: any),
 	-- Both levels as the view menu's rows stand (dragged by their handles):
 	-- Organize is those on, in this order.
 	organize_order = ui.persist("shell_sidebar_organize_order", { "project", "device" }),

@@ -17,6 +17,8 @@ are shown only in an existing chat.
 | `/terminal` | Open a terminal tab |
 | `/rename` | Open the conversation rename dialog |
 | `/stop` | Interrupt the current run |
+| `/btw` | Ask a side question in a side chat, with this conversation's context |
+| `/side` | The same as `/btw` |
 
 Provider commands remain available alongside these actions. When a provider owns
 the same name, its command keeps the name and the Zeron action gets a `zeron:`
@@ -25,11 +27,27 @@ distinct entries, even when they have the same purpose. `/` completion works at
 any word boundary in the draft, including later lines, just like `@` and `$`.
 Code, URLs and paths remain literal.
 
+`/btw` and `/side` are the exceptions: they are Zeron's own names, and a
+provider command of the same name is replaced by Zeron's, so a side question is
+always a side chat. They are listed even without a conversation open, where the
+composer says a conversation comes first.
+
 Selecting a workspace action consumes only its trigger, preserving surrounding
 text, attachments and queued edits. Removing the trigger is undoable. Provider
 commands and skills insert references into the draft and are delivered on Send;
 provider command execution still follows its protocol's leading-command rules.
 Typing an unselected inline `/word` does not execute a local action.
+
+`/btw` and `/side` take the question as their argument. `/btw why is this test
+flaky?` opens a side chat in the right panel and sends only the question there;
+the command itself enters neither the parent's transcript nor its queue, and the
+parent keeps running as it was. The model reads the parent's context, including
+a bounded snapshot of the reply the parent was still writing when the side chat
+opened (kept on the fork seam, never rendered in either transcript); it can also
+read the parent's latest state with the Zeron `read_chat` tool. The side chat's
+own transcript starts empty, below the fork seam. Picked from the `/` menu, their
+trigger stays in the draft, so the question can follow it; a bare `/btw` keeps
+the draft and says to type a question.
 
 | Harness | Additional provider commands |
 | --- | --- |

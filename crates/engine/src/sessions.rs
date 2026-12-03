@@ -4121,7 +4121,7 @@ const HISTORY_MESSAGE_CHARS: usize = 8_000;
 const HISTORY_TOOL_OUTPUT_CHARS: usize = 600;
 
 /// `text` cut to `max` characters on a char boundary, with a marker when cut.
-fn clip_chars(text: &str, max: usize) -> String {
+pub(crate) fn clip_chars(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((cut, _)) => format!("{}… [truncated]", &text[..cut]),
         None => text.to_owned(),
@@ -4210,9 +4210,9 @@ impl Inner {
     /// gets only what came after the last entry it saw: its own turns are
     /// already in its native history, and the catch-up rides after them so
     /// the provider's cached prefix stays valid. Any other continued session
-    /// gets the history before the latest seam, until that went out to that
-    /// session. Native commands are never wrapped: providers route a leading
-    /// `/name`.
+    /// gets the history through the latest seam (its own model-only digest
+    /// included), until that went out to that session. Native commands are
+    /// never wrapped: providers route a leading `/name`.
     fn fork_history_prompt(
         &self,
         chat_id: &str,
@@ -4255,15 +4255,18 @@ impl Inner {
                 if session.is_some() && delivered.as_deref() == session {
                     return None;
                 }
-                entries.iter().rposition(|entry| {
-                    entry.parts.iter().any(|part| {
-                        matches!(
-                            part,
-                            zeron_doc::MessagePart::Fork { .. }
-                                | zeron_doc::MessagePart::Switch { .. }
-                        )
+                entries
+                    .iter()
+                    .rposition(|entry| {
+                        entry.parts.iter().any(|part| {
+                            matches!(
+                                part,
+                                zeron_doc::MessagePart::Fork { .. }
+                                    | zeron_doc::MessagePart::Switch { .. }
+                            )
+                        })
                     })
-                })?
+                    .map(|seam| seam + 1)?
             }
         };
         let intro = if watermark.is_some() {
@@ -4314,6 +4317,12 @@ fn format_history_prompt(
                 .iter()
                 .filter_map(|part| match part {
                     zeron_doc::MessagePart::Text { text, .. } => Some(text.clone()),
+                    // A `/btw` seam's model-only digest of what the source
+                    // was doing when the fork was cut (never UI text).
+                    zeron_doc::MessagePart::Fork {
+                        progress: Some(progress),
+                        ..
+                    } => Some(progress.clone()),
                     zeron_doc::MessagePart::Tool { call, output, .. } => Some(format!(
                         "Tool: {}\n{}",
                         serde_json::to_string(call).unwrap_or_default(),

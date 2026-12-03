@@ -811,15 +811,67 @@ local function Composer(): Node
 		end)
 	end)
 
+	-- What a send's failure says in the composer: the host's own word where
+	-- it named one (a file it couldn't read, or one too large), else that
+	-- it didn't send.
+	local function send_failure(e: any): string
+		local code = if type(e) == "string"
+			then e
+			elseif type(e) == "table" and type(e.message) == "string" then e.message
+			else nil
+		if code == "too_large" then
+			return "chat.composer.attachment_too_large"
+		elseif code == "unreadable" then
+			return "chat.composer.attachment_unreadable"
+		end
+		return "chat.composer.didnt_send"
+	end
+	-- A send that didn't go: said, and what it carried back on the draft —
+	-- its words and its files — a frame on. (The field is cleared the moment
+	-- send returns; a failure that lands at once, a host refusing it without
+	-- a wait, would be undone by that.)
+	local function unsent(id: string, carried: { any }, raw_draft: string, raw_atoms: { any }, text_out: string, e: any)
+		ui.after(0, function()
+			if shared.text:peek() == "" then
+				ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
+			end
+			-- (Its files too, before any added since.)
+			shared.restore_cargo_of(id, carried)
+			own_notice:set { tone = "danger", key = send_failure(e), dismissable = true }
+		end)
+	end
 	local function send(text: string)
 		-- Editing a queued message: Send saves it.
 		if editing:peek() then
 			end_edit("commit")
 			return
 		end
+		-- `/btw <prompt>` or `/side <prompt>`: a clean side chat with this
+		-- one's context, its prompt sent once the fork exists
+		-- (screens/chat/lanes).
+		local zeron_with_args, btw_prompt = completions.command_args(shared.text:peek())
+		if zeron_with_args == "btw" or zeron_with_args == "side" then
+			local parent = session_id:peek()
+			if not parent then
+				own_notice:set { tone = "warning", key = "chat.composer.btw_needs_chat", dismissable = true }
+				return
+			end
+			if btw_prompt == nil or btw_prompt == "" then
+				own_notice:set { tone = "info", key = "chat.composer.btw_needs_prompt", dismissable = true }
+				return
+			end
+			shared.text:set("")
+			lanes.btw(parent, btw_prompt, zeron_with_args)
+			return
+		end
 		-- A draft that is only one of Zeron's own commands runs it (its
 		-- token goes; anything carried stays).
 		local zeron = completions.command_of(shared.text:peek())
+		if zeron == "btw" or zeron == "side" then
+			-- A bare `/btw` or `/side` keeps the draft; the prompt is the point.
+			own_notice:set { tone = "info", key = "chat.composer.btw_needs_prompt", dismissable = true }
+			return
+		end
 		if zeron then
 			ui.batch(function()
 				shared.text:set("")
@@ -882,12 +934,7 @@ local function Composer(): Node
 						end
 					end
 				end, function(e: any)
-					own_notice:set { tone = "danger", key = "chat.composer.didnt_send", dismissable = true }
-					if shared.text:peek() == "" then
-						ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-					end
-					-- Its files too, before any added since.
-					shared.restore_cargo_of(id, carried)
+					unsent(id, carried, raw_draft, raw_atoms, text_out, e)
 				end)
 			end
 			if running:peek() then
@@ -1006,7 +1053,12 @@ local function Composer(): Node
 				-- (Down with its prompt: the dock's one slide.)
 				slide_to = id
 				route.open_session(id)
-				store.send(req):after(function() end, function(_e: any) end)
+				store.send(req):after(function() end, function(e: any)
+					-- It didn't go: said, and what it carried back in the
+					-- composer (nothing of it is lost — as a chat's own send
+					-- that fails does), so it can be sent again.
+					unsent(id, carried, raw_draft, raw_atoms, text_out, e)
+				end)
 			end, function(e: any)
 				-- (Never made: the agent started for it goes.)
 				if warmed then
@@ -1226,6 +1278,21 @@ local function Composer(): Node
 					end
 				end, function() end)
 				return true
+			end,
+			-- Files pasted (a file manager's copy): copied into this app's
+			-- own folder by the host first, so they're still there when the
+			-- message goes (the clipboard's own are the copying tool's, and
+			-- it takes them away with its next copy). The copies are carried
+			-- as files dropped on the composer are.
+			on_paste_files = function(files: { any })
+				store.paste_files(files):after(function(copies: any)
+					if copies and #copies > 0 then
+						shared.drop_files(copies)
+					end
+				end, function()
+					-- (The host didn't answer: the files themselves, then.)
+					shared.drop_files(files)
+				end)
 			end,
 			drop_overlay = false,
 			on_send = send,

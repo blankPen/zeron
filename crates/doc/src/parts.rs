@@ -363,6 +363,17 @@ pub enum MessagePart {
         /// without a registry lookup, and a later rename or delete of the
         /// source does not rewrite history.
         source_title: String,
+        /// `/btw` forks keep the copied history above the seam in the doc for
+        /// the model, but the side chat's UI starts below it: a clean view.
+        #[serde(default)]
+        clean: bool,
+        /// What the source was doing beyond its last completed reply when a
+        /// `/btw` fork was cut, as a bounded plain-text digest. The seam
+        /// renders as a divider everywhere, so this rides the seam: the
+        /// side chat's first provider turn reads it as history
+        /// (`fork_history_prompt`) while no client shows it in a transcript.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<String>,
     },
     /// The seam where a chat changed provider: the turns above ran on
     /// `from`, the turns below run on `to`. Written by the host engine when
@@ -439,8 +450,11 @@ impl MessagePart {
             MessagePart::Fork {
                 source_chat_id,
                 source_title,
+                progress,
                 ..
-            } => source_chat_id.len() + source_title.len(),
+            } => {
+                source_chat_id.len() + source_title.len() + progress.as_ref().map_or(0, String::len)
+            }
             MessagePart::Switch { from, to, .. } => from.len() + to.len(),
         }
     }

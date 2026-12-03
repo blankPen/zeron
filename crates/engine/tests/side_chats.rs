@@ -152,6 +152,8 @@ async fn fork_is_frozen_durable_idempotent_and_has_an_independent_provider_sessi
             id: "fork:side".into(),
             source_chat_id: "main".into(),
             source_title: "Main conversation".into(),
+            clean: false,
+            progress: None,
         }]
     );
     client.call(methods::FORK_SIDE_CHAT, params).await.unwrap();
@@ -594,7 +596,183 @@ async fn side_turn(
     requests.lock().unwrap()[before].clone()
 }
 
-/// A native command must lead the delivered prompt so the provider routes it
+/// A `/btw` side chat forks below the parent's last completed reply, so its
+/// transcript stays clean — but its first provider turn still has to know
+/// what the parent is doing right now. That rides the seam (model-only, never
+/// rendered): a bounded digest of the in-flight turn, plus how to read the
+/// source's latest state.
+#[tokio::test]
+async fn a_btw_fork_carries_the_parents_in_flight_turn_to_its_first_provider_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let registry = HarnessRegistry::new();
+    registry.register(Arc::new(Capture(requests.clone())));
+    let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None).unwrap();
+    core.workspace
+        .create_chat("main", None, Some(&core.device_id), None, Some("/tmp".into()))
+        .unwrap();
+    core.workspace
+        .rename_chat("main", "Main conversation")
+        .unwrap();
+    let source = core.doc_host.open("main").unwrap();
+    source
+        .doc()
+        .push_message(&message(
+            "u1",
+            MessageRole::User,
+            "Remember PINEAPPLE",
+            MessageStatus::Complete,
+        ))
+        .unwrap();
+    source
+        .doc()
+        .push_message(&message(
+            "a1",
+            MessageRole::Assistant,
+            "I remember PINEAPPLE",
+            MessageStatus::Complete,
+        ))
+        .unwrap();
+    // The parent's next turn is still in flight when `/btw` forks.
+    source
+        .doc()
+        .push_message(&message(
+            "u2",
+            MessageRole::User,
+            "why is the deploy flaky?",
+            MessageStatus::Complete,
+        ))
+        .unwrap();
+    source
+        .doc()
+        .push_message(&message(
+            "a2",
+            MessageRole::Assistant,
+            "Checking the deploy logs",
+            MessageStatus::Streaming,
+        ))
+        .unwrap();
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    client
+        .call_as::<zeron_proto::Chat>(
+            methods::FORK_SIDE_CHAT,
+            serde_json::json!({
+                "chatId": "side",
+                "sourceChatId": "main",
+                "clean": true,
+                "targetDeviceId": core.device_id,
+            }),
+        )
+        .await
+        .unwrap();
+    let target = core.doc_host.open("side").unwrap();
+    let copied = target.doc().read_entries().unwrap();
+    assert_eq!(
+        copied.len(),
+        3,
+        "the in-flight turn is not copied into the transcript"
+    );
+    let MessagePart::Fork {
+        clean, progress, ..
+    } = &copied[2].parts[0]
+    else {
+        panic!("expected the fork seam, got {:?}", copied[2].parts);
+    };
+    assert!(*clean);
+    let progress = progress
+        .as_deref()
+        .expect("the in-flight turn rides the seam");
+    assert!(progress.contains("why is the deploy flaky?"), "{progress}");
+    assert!(progress.contains("Checking the deploy logs"), "{progress}");
+    assert!(
+        progress.contains("read_chat") && progress.contains("main"),
+        "points the model at the source for live state: {progress}"
+    );
+    let request = side_turn(&core, &requests, "side", "What is it doing?", "s1").await;
+    assert!(request.prompt.contains("why is the deploy flaky?"));
+    assert!(request.prompt.contains("Checking the deploy logs"));
+    assert!(request.prompt.ends_with("What is it doing?"));
+    core.shutdown().await;
+}
+
+/// `/btw` asked in the source's very first turn has no completed reply to
+/// anchor at. The clean fork copies nothing and carries that whole turn as
+/// the seam's digest, so the side chat still knows what the source is doing.
+/// A plain fork still waits for a completed reply: it copies history.
+#[tokio::test]
+async fn a_btw_fork_works_before_the_sources_first_reply_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let registry = HarnessRegistry::new();
+    registry.register(Arc::new(Capture(requests.clone())));
+    let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None).unwrap();
+    core.workspace
+        .create_chat("main", None, Some(&core.device_id), None, Some("/tmp".into()))
+        .unwrap();
+    let source = core.doc_host.open("main").unwrap();
+    source
+        .doc()
+        .push_message(&message(
+            "u1",
+            MessageRole::User,
+            "why is the deploy flaky?",
+            MessageStatus::Complete,
+        ))
+        .unwrap();
+    source
+        .doc()
+        .push_message(&message(
+            "a1",
+            MessageRole::Assistant,
+            "Checking the deploy logs",
+            MessageStatus::Streaming,
+        ))
+        .unwrap();
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    // A plain fork has nothing completed to copy yet.
+    assert!(
+        client
+            .call(
+                methods::FORK_SIDE_CHAT,
+                serde_json::json!({
+                    "chatId": "plain",
+                    "sourceChatId": "main",
+                    "targetDeviceId": core.device_id,
+                }),
+            )
+            .await
+            .is_err()
+    );
+    client
+        .call_as::<zeron_proto::Chat>(
+            methods::FORK_SIDE_CHAT,
+            serde_json::json!({
+                "chatId": "side",
+                "sourceChatId": "main",
+                "clean": true,
+                "targetDeviceId": core.device_id,
+            }),
+        )
+        .await
+        .unwrap();
+    let target = core.doc_host.open("side").unwrap();
+    let copied = target.doc().read_entries().unwrap();
+    assert_eq!(copied.len(), 1, "nothing to copy above the first turn");
+    let MessagePart::Fork { clean, progress, .. } = &copied[0].parts[0] else {
+        panic!("expected the fork seam, got {:?}", copied[0].parts);
+    };
+    assert!(*clean);
+    let progress = progress
+        .as_deref()
+        .expect("the in-flight first turn rides the seam");
+    assert!(progress.contains("why is the deploy flaky?"), "{progress}");
+    assert!(progress.contains("Checking the deploy logs"), "{progress}");
+    let request = side_turn(&core, &requests, "side", "What is it doing?", "s1").await;
+    assert!(request.prompt.contains("why is the deploy flaky?"));
+    assert!(request.prompt.contains("Checking the deploy logs"));
+    assert!(request.prompt.ends_with("What is it doing?"));
+    core.shutdown().await;
+}
 /// (Codex `command_request`, OpenCode commands): no bootstrap wrapper in front
 /// of it, and none at all when there is no prior conversation.
 #[tokio::test]

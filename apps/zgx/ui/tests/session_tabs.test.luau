@@ -2,6 +2,9 @@
 -- the sidebar shut, past Back and Forward), and the one showing is never left in
 -- the overflow. And a new chat's page stays a card with the sidebar closed. On
 -- the shell in ui/shell_fixture.luau.
+--
+-- (The windows stand 1000 tall: the sidebar's rows are cards, and the last
+-- chat's row has to be in the sidebar's view for a click to reach it.)
 
 local CHATS = { "Fix the build", "Write the docs", "Tidy the tests", "Ship the release", "Answer the review" }
 local IDS = { "a1", "a2", "a3", "b1", "b2" }
@@ -21,7 +24,7 @@ end
 -- last showing.
 local function all_open(): any
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 800)
+	app:resize(1200, 1000)
 	app:frames(30)
 	app:command("partner_chats")
 	app:frames(10)
@@ -87,7 +90,7 @@ end
 
 test("the page takes clicks: a new chat, a chat alone, and panes side by side", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 800)
+	app:resize(1200, 1000)
 	app:frames(30)
 	page_takes_clicks(app)
 
@@ -125,7 +128,7 @@ end)
 
 test("a new chat's page has a panel, for the project its composer has chosen", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	app:click('#titlebar >> role:button "Panel"')
 	app:frames(60)
@@ -136,7 +139,7 @@ end)
 
 test("with no project chosen, a new chat's panel still has what needs no folder", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	app:set_state("chat_project", "none")
 	app:frames(30)
@@ -150,7 +153,7 @@ end)
 
 test("an open panel stands beside settings, and its toggle closes it there", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	app:click('#titlebar >> role:button "Panel"')
@@ -178,7 +181,7 @@ end)
 
 test("typing a trigger in a split opens one menu, not one for the hidden composer too", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	app:set_state("inset_split_trees", { { kind = "row", children = { { kind = "leaf", id = "a1" }, { kind = "leaf", id = "a2" } } } })
@@ -237,7 +240,7 @@ end)
 
 test("a new chat's page stays a card with the sidebar closed", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 800)
+	app:resize(1200, 1000)
 	app:frames(30)
 	local before = box(app, "#shell-page")
 	app:click('#titlebar >> "Toggle sidebar"')
@@ -378,7 +381,7 @@ end
 
 test("a chat alone has one tab, replaced as you navigate, until chats are composed", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	expect(tabs_shown(app).a1).to_be(true)
@@ -406,7 +409,7 @@ end)
 
 test("a tab left with one chat is the tab for a chat alone, and ⌘W on it goes to a new chat", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	split(app, { "a1", "a2" })
@@ -450,7 +453,7 @@ end)
 
 test("the pane focused comes to the front of the stack, the one before it behind it", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	open(app, "Ship the release")
@@ -536,7 +539,7 @@ end)
 
 test("tabs kept from before keep their order, a split where its first chat stood", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	app:set_state("inset_split_trees", { { kind = "row", children = { { kind = "leaf", id = "a2" }, { kind = "leaf", id = "a3" } } } })
 	app:set_state("shell_session_tabs", { "a1", "a2", "b1", "a3" })
@@ -556,7 +559,7 @@ end
 
 test("a tab's corner says a chat awaits you over one at work, and its × comes under the pointer", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	-- (Fix the build is at work; Ship the release awaits you; Write the docs, neither.)
@@ -579,7 +582,7 @@ end)
 
 test("a chat opened with no tab replaces the tab for a chat alone", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	open(app, "Write the docs")
@@ -592,7 +595,7 @@ end)
 
 test("a chat opened from a split gets a new tab, the split left as it is", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	app:set_state("inset_split_trees", { { kind = "row", key = "pair", children = { { kind = "leaf", id = "a1" }, { kind = "leaf", id = "a2" } } } })
@@ -617,7 +620,7 @@ end)
 
 test("from a new chat's page a chat opened replaces the tab for a chat alone too", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	app:click('#shell-sidebar >> role:button "New chat"')
@@ -632,7 +635,7 @@ end)
 
 test("a split turned from a row to a column has a divider that goes up and down", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	open(app, "Fix the build")
 	app:set_state("inset_split_trees", { { kind = "row", key = "p", children = { { kind = "leaf", id = "a1" }, { kind = "leaf", id = "a2" } } } })
@@ -668,7 +671,7 @@ end)
 -- titles as long as a tab's may show), still stands on the chosen tab's wash.
 test("a chat alone's tab replaced by one as wide still has the chosen tab's wash", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1400, 800)
+	app:resize(1400, 1000)
 	app:frames(30)
 	app:command("long_titles")
 	app:frames(10)

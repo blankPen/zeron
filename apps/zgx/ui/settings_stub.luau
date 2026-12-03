@@ -21,6 +21,9 @@ local M = {}
 local calls = ui.state("settings_stub_calls", {} :: { string })
 local voice = ui.state("settings_stub_voice", { cohere = "absent", supported = true } :: any)
 local refuse = ui.state("settings_stub_refuse", false)
+-- What the next refusal says ("refused" unless another is asked for:
+-- the engine's own words, said as words the page knows).
+local refuse_word = ui.state("settings_stub_refuse_word", "refused")
 local about_next = ui.state("settings_stub_about_next", "ok")
 -- The account's signing keys: "some" (this computer's, one new on another
 -- device, one revoked; listed out of order) or "none".
@@ -59,7 +62,7 @@ end
 local function change(value: any): any
 	if refuse:peek() then
 		refuse:set(false)
-		return settled(nil, "refused")
+		return settled(nil, refuse_word:peek())
 	end
 	return settled(value)
 end
@@ -181,6 +184,7 @@ local answers: { [string]: (arg: any) -> any } = {
 			elseif m == "SetCommitCredit" then
 				engine[get] = { enabled = arg.params.enabled }
 			elseif m == "SetWorktreeSettings" then
+				log(`settings.engine:{m}:{arg.params.customDirectory or ""}`)
 				local w = table.clone(engine[get])
 				w.settings = arg.params
 				engine[get] = w

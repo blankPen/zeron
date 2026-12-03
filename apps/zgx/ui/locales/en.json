@@ -95,7 +95,7 @@
       "confirm_delete_one": "Delete \"{name}\" for good?",
       "confirm_delete_many": "Delete {n} items for good?",
       "collapse_all_folders": "Collapse All Folders",
-      "show_ignored_files": "Show Ignored Files",
+      "show_ignored_files": "Show Hidden and Ignored Files",
       "new_folder_name": "New folder's name",
       "new_file_name": "New file's name",
       "rename_named": "Rename {name}",
@@ -1182,7 +1182,8 @@
         "in_zeron": "New worktrees go in Zeron's folder.",
         "folder": "Folder",
         "folder_hint": "Press Enter to use it.",
-        "folder_name": "Worktree folder"
+        "folder_name": "Worktree folder",
+        "choose": "Choose a folder to turn this on."
       },
       "commit_credit": {
         "label": "Credit Zeron in commits",
@@ -1204,7 +1205,12 @@
     "engine": {
       "outdated": "Update Zeron on this computer to change this.",
       "offline": "Zeron isn't running on this computer.",
-      "couldnt_save": "Couldn't save that"
+      "couldnt_save": "Couldn't save that",
+      "no_folder": "Choose a folder for the worktrees first.",
+      "not_absolute": "Choose an absolute folder path.",
+      "in_git": "Choose a folder outside Git's .git directory.",
+      "by_env": "The worktree location is set by ZERON_WORKTREES_DIR on this computer.",
+      "check_failed": "That folder couldn't be checked. Is it on a disk that's connected?"
     },
     "prefs": {
       "milliseconds": "{n} ms",
@@ -2600,7 +2606,7 @@
       "reload_interface": "Reload interface",
       "commands": "Commands",
       "run": "Run",
-      "default_interface": "Use Zeron v3"
+      "default_interface": "Use Zeron v4"
     },
     "add_project": {
       "something_went_wrong": "Something went wrong",
@@ -2838,6 +2844,8 @@
       "need_conversation": "Start a conversation before creating a side chat.",
       "new_side_chat": "New side chat",
       "side_chat": "Side chat",
+      "btw": "Btw",
+      "btw_send_failed": "The side question didn't send.",
       "couldnt_create": "Couldn't create the side chat."
     },
     "zeron_commands": {
@@ -2848,7 +2856,9 @@
       "files": "Zeron: open project files",
       "terminal": "Zeron: open a terminal",
       "rename": "Zeron: rename this conversation",
-      "stop": "Zeron: stop the active run"
+      "stop": "Zeron: stop the active run",
+      "btw": "Zeron: ask a side question with this chat's context",
+      "side": "Zeron: ask a side question (/btw's alias)"
     },
     "find": {
       "no_results": "No results",
@@ -2914,7 +2924,11 @@
       "edit_conflict": "The queued message changed meanwhile: your edit wasn't saved",
       "edit_not_saved": "Your edit wasn't saved",
       "didnt_send": "Your message didn't send",
+      "attachment_too_large": "An attachment is over 24 MB, so nothing was sent",
+      "attachment_unreadable": "An attachment couldn't be read (the file may be gone): add it again",
       "didnt_remove": "Couldn't remove that message",
+      "btw_needs_prompt": "Type a question after /btw or /side.",
+      "btw_needs_chat": "Open a conversation before using /btw.",
       "starting": "Starting the chat…",
       "didnt_start": "The chat didn't start",
       "attach_files": "Attach files",

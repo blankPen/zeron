@@ -530,6 +530,22 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			end, function() end)
 			return true
 		end,
+		-- Files pasted (a file manager's copy): copied into this app's own
+		-- folder by the host first, so they're still there when the message
+		-- goes (the clipboard's own are the copying tool's, and it takes
+		-- them away with its next copy).
+		on_paste_files = function(files: { any })
+			store.paste_files(files):after(function(copies: any)
+				if copies and #copies > 0 then
+					Shared.attach_files(copies, chat)
+					focus:add(1)
+				end
+			end, function()
+				-- (The host didn't answer: the files themselves, then.)
+				Shared.attach_files(files, chat)
+				focus:add(1)
+			end)
+		end,
 		focus = focus,
 		-- (ds.Composer's placeholder is a string: read as the tab is made.)
 		placeholder = locale.s("chat.lane_tab.placeholder"),

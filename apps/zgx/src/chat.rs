@@ -203,6 +203,18 @@ impl Entry {
         self.kept_bytes.set(None);
         self.json.as_mut()
     }
+
+    /// A `/btw` seam: the copied history above it is the model's, not the
+    /// UI's. Kept whole (never settled or folded) so an old seam still says
+    /// so when the chat is opened again.
+    fn clean_fork(&self) -> bool {
+        self.json.as_ref().is_some_and(|json| {
+            json["role"].as_str() == Some("system")
+                && json["parts"].as_array().into_iter().flatten().any(|part| {
+                    part["kind"].as_str() == Some("fork") && part["clean"].as_bool() == Some(true)
+                })
+        })
+    }
 }
 
 /// `entry["field"]`: as the engine sent it; nil for one settled.
@@ -2826,7 +2838,7 @@ impl View {
                 .enumerate()
                 .take(whole_from)
                 .rev()
-                .filter(|(_, e)| !e.id.is_empty() && !built.contains_key(&e.id))
+                .filter(|(_, e)| !e.id.is_empty() && !built.contains_key(&e.id) && !e.clean_fork())
                 .filter_map(|(at, e)| Some((at, e.id.to_string(), e.json.take()?)))
                 .collect();
             if !off.is_empty() {
@@ -2884,9 +2896,15 @@ impl View {
             let context = build_context(open, &chats);
             let whole_from = open.entries.len().saturating_sub(WHOLE_TAIL);
             let Open { entries, older_todo, built, .. } = open;
+            // A `/btw` side chat keeps the source's copied history in the doc
+            // (the model reads it) but starts its UI at the seam below it.
+            let clean_cut = entries.iter().position(Entry::clean_fork);
             let mut list: Vec<Value> = Vec::with_capacity(entries.len());
             let mut seen = Subagents::default();
             for (at, e) in entries.iter_mut().enumerate() {
+                if clean_cut.is_some_and(|cut| at <= cut) {
+                    continue;
+                }
                 if e.id.is_empty() {
                     list.extend(e.json.as_ref().and_then(|json| message(json, context.model.as_deref())));
                     continue;
@@ -3074,7 +3092,7 @@ impl View {
         // (Each file here, by what it was sent as: an Appshot's context names
         // its picture by the path the agent has.)
         let mut sent_as: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        for a in req.field("attachments").map(Value::list).unwrap_or_default() {
+        for a in req.field("attachments").map(Value::items).unwrap_or_default() {
             let path = a.field("path").map(text).unwrap_or_default();
             let name = a.field("name").map(text).unwrap_or_else(|| path.clone());
             if path.is_empty() {
@@ -3892,20 +3910,23 @@ async fn upload_as(
     target: Option<&str>,
 ) -> Result<String, Outcome> {
     // Read and encoded off the window's thread, and no larger than the cap.
+    // (A file that can't be read says so of itself, `unreadable`, not
+    // `failed` as the engine's own refusals do: the composer tells the
+    // person their file is gone, rather than that the message didn't go.)
     let owned = path.to_owned();
     let encoded = off_thread(move || -> Result<String, Outcome> {
-        let meta = std::fs::metadata(&owned).map_err(|_| "failed")?;
+        let meta = std::fs::metadata(&owned).map_err(|_| "unreadable")?;
         if !meta.is_file() {
-            return Err("failed");
+            return Err("unreadable");
         }
         if meta.len() > MAX_ATTACHMENT_BYTES {
             return Err("too_large");
         }
-        let bytes = std::fs::read(&owned).map_err(|_| "failed")?;
+        let bytes = std::fs::read(&owned).map_err(|_| "unreadable")?;
         Ok(base64(&bytes))
     })
     .await
-    .ok_or("failed")??;
+    .ok_or("unreadable")??;
     let routed = |mut p: Json| {
         if let Some(t) = target {
             p["targetDeviceId"] = json!(t);
@@ -4079,7 +4100,7 @@ fn split_attachments(prompt: &str) -> (String, Vec<String>) {
 /// The paths a request's attachments have on this device.
 fn local_paths(req: &Value) -> Vec<String> {
     req.field("attachments")
-        .map(Value::list)
+        .map(Value::items)
         .unwrap_or_default()
         .iter()
         .filter_map(|a| a.field("path").map(text))
@@ -4820,7 +4841,8 @@ fn settle_off(open: &mut Open, folded: FoldedOff, context: &Rc<RowContext>) {
 
 /// `entry`, built, down to its id and sum; a plan in it is kept (`todos`).
 fn settle(entry: &mut Entry, at: usize, older_todo: &mut Option<(usize, Json)>) {
-    if entry.json.is_none() {
+    // A `/btw` seam stays whole: the clean cut outlives the newest window.
+    if entry.json.is_none() || entry.clean_fork() {
         return;
     }
     entry.sum = entry.sum();
@@ -9298,6 +9320,34 @@ mod tests {
         chats.keep_let_go(Some(open(true)));
         assert!(chats.take_let_go("m").is_none(), "neither copy is kept");
     }
+
+    #[test]
+    fn a_clean_fork_seam_is_kept_whole_once_old() {
+        use serde_json::json;
+        let mut marker = Entry::new(json!({
+            "id": "fork:side",
+            "role": "system",
+            "parts": [{
+                "id": "fork:side",
+                "kind": "fork",
+                "sourceChatId": "main",
+                "sourceTitle": "Main conversation",
+                "clean": true,
+            }],
+        }));
+        let mut older_todo = None;
+        settle(&mut marker, 0, &mut older_todo);
+        assert!(marker.clean_fork());
+        assert!(marker.json.is_some(), "the seam stays whole: the clean cut outlives the newest window");
+
+        let mut ordinary = Entry::new(json!({
+            "id": "turn",
+            "role": "user",
+            "parts": [{ "id": "t0", "kind": "text", "text": "Hello" }],
+        }));
+        settle(&mut ordinary, 1, &mut older_todo);
+        assert!(ordinary.json.is_none(), "everything else settles");
+    }
 }
 
 #[cfg(test)]
@@ -9380,4 +9430,5 @@ mod approval_parts_tests {
         let words = "Grok wants to modify a.rs. Allow it?";
         assert_eq!(approval_parts(words, None), (None, Some(words.to_owned())));
     }
+
 }

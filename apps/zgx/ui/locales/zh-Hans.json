@@ -95,7 +95,7 @@
       "confirm_delete_one": "永久删除“{name}”？",
       "confirm_delete_many": "永久删除 {n} 个项目？",
       "collapse_all_folders": "收起所有文件夹",
-      "show_ignored_files": "显示已忽略的文件",
+      "show_ignored_files": "显示隐藏和忽略的文件",
       "new_folder_name": "新文件夹名称",
       "new_file_name": "新文件名称",
       "rename_named": "重命名 {name}",
@@ -1182,7 +1182,8 @@
         "in_zeron": "新工作树将放在 Zeron 的文件夹中。",
         "folder": "文件夹",
         "folder_hint": "按 Enter 使用此位置。",
-        "folder_name": "工作树文件夹"
+        "folder_name": "工作树文件夹",
+        "choose": "选择一个文件夹以启用。"
       },
       "commit_credit": {
         "label": "在提交中注明 Zeron",
@@ -1204,7 +1205,12 @@
     "engine": {
       "outdated": "更新此电脑上的 Zeron 以更改此设置。",
       "offline": "Zeron 未在此电脑上运行。",
-      "couldnt_save": "无法保存"
+      "couldnt_save": "无法保存",
+      "no_folder": "请先选择一个工作树文件夹。",
+      "not_absolute": "请填写文件夹的绝对路径。",
+      "in_git": "请选择 Git 的 .git 目录之外的文件夹。",
+      "by_env": "此电脑上的工作树位置由 ZERON_WORKTREES_DIR 设定。",
+      "check_failed": "无法检查该文件夹。它是否在已连接的磁盘上？"
     },
     "prefs": {
       "milliseconds": "{n} 毫秒",
@@ -2600,7 +2606,7 @@
       "reload_interface": "重新加载界面",
       "commands": "命令",
       "run": "运行",
-      "default_interface": "使用 Zeron v3"
+      "default_interface": "使用 Zeron v4"
     },
     "add_project": {
       "something_went_wrong": "出错了",
@@ -2838,6 +2844,8 @@
       "need_conversation": "开始对话后才能创建侧边对话。",
       "new_side_chat": "新建侧边对话",
       "side_chat": "侧边对话",
+      "btw": "顺便问问",
+      "btw_send_failed": "侧边提问未发送。",
       "couldnt_create": "无法创建侧边对话。"
     },
     "zeron_commands": {
@@ -2848,7 +2856,9 @@
       "files": "Zeron：打开项目文件",
       "terminal": "Zeron：打开终端",
       "rename": "Zeron：重命名此对话",
-      "stop": "Zeron：停止当前运行"
+      "stop": "Zeron：停止当前运行",
+      "btw": "Zeron：带着当前对话的上下文问个侧面问题",
+      "side": "Zeron：问个侧面问题（/btw 的别名）"
     },
     "find": {
       "no_results": "无结果",
@@ -2914,7 +2924,11 @@
       "edit_conflict": "队列中的消息已更改：你的编辑未保存",
       "edit_not_saved": "你的编辑未保存",
       "didnt_send": "消息未发送",
+      "attachment_too_large": "附件超过 24 MB，没有发送",
+      "attachment_unreadable": "附件读取失败：文件可能已被清理，请重新添加",
       "didnt_remove": "无法移除这条消息",
+      "btw_needs_prompt": "在 /btw 或 /side 之后输入你的问题。",
+      "btw_needs_chat": "先打开一个对话，才能使用 /btw。",
       "starting": "正在开始对话…",
       "didnt_start": "对话未能开始",
       "attach_files": "附加文件",

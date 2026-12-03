@@ -2,8 +2,8 @@
 -- order (project → device → sessions, or device → project → sessions), or
 -- neither. Every setting, in both densities and with its groups folded at
 -- each level: the rows in order (headers and sessions), how far in each
--- level stands, ⌘1–9's order, and each session's second line saying only
--- what its groups don't. And the view menu: the two levels toggled, and
+-- level stands, ⌘1–9's order, and each session's card saying only what its
+-- groups don't. And the view menu: the two levels toggled, and
 -- reordered by their handles (dragged) or by ⌥↑ ⌥↓. On the shell in
 -- ui/shell_fixture.luau, with Atlas on two devices (`atlas_on_box`).
 
@@ -88,12 +88,13 @@ end
 local function order(app: any): string
 	return table.concat((app:state("shell_sidebar_order") :: any) or {}, ",")
 end
--- A session's second line (regular), as shown.
-local function second(app: any, title: string): string
+-- A session's card's lines (regular), as shown.
+local function card(app: any, title: string): string
 	local out = {}
 	for line in app:tree(`{SIDE} >> role:button "{title}"`):gmatch("[^\n]+") do
 		local words = line:match(' text "([^"]*)"')
-		-- (Not its title, its corner's time, or its project tile's letter.)
+		-- (Not its title, its corner's time, or its project tile's letter;
+		-- its corner's state word is, as the card names it.)
 		if words and not line:find(" hidden", 1, true) and words ~= title and not words:match("^%d+[smhdw]$") and words ~= "now" and not words:match("^%u$") then
 			table.insert(out, words)
 		end
@@ -101,47 +102,49 @@ local function second(app: any, title: string): string
 	return table.concat(out, " ")
 end
 
--- Each setting: its rows, ⌘'s order, and Fix the build's second line
--- (on this computer, in Atlas, on fix/build) in regular density.
+-- Each setting: its rows, ⌘'s order, and Fix the build's card
+-- (on this computer, in Atlas, on fix/build) in regular density: where it
+-- runs above its title, its state beside it, its branch and device under
+-- it.
 local SETTINGS = {
 	{
 		name = "none",
 		organize = {},
 		rows = "Fix the build,Profile on the box,Write the docs,Tidy the tests,Ship the release,Answer the review",
 		order = "a1,a5,a2,a3,b1,b2",
-		second = "Atlas · MacBook Pro · fix/build",
+		card = "Atlas Working fix/build · MacBook Pro",
 	},
 	{
 		name = "project",
 		organize = { "project" },
 		rows = "Atlas,Fix the build,Profile on the box,Write the docs,Tidy the tests,Borealis,Ship the release,Answer the review",
 		order = "a1,a5,a2,a3,b1,b2",
-		second = "MacBook Pro · fix/build",
+		card = "MacBook Pro Working fix/build",
 	},
 	{
 		name = "device",
 		organize = { "device" },
 		rows = "MacBook Pro,Fix the build,Write the docs,Tidy the tests,devbox,Profile on the box,Ship the release,Answer the review",
 		order = "a1,a2,a3,a5,b1,b2",
-		second = "Atlas · fix/build",
+		card = "Atlas Working fix/build",
 	},
 	{
 		name = "project>device",
 		organize = { "project", "device" },
 		rows = "Atlas,MacBook Pro,Fix the build,Write the docs,Tidy the tests,devbox,Profile on the box,Borealis,devbox,Ship the release,Answer the review",
 		order = "a1,a2,a3,a5,b1,b2",
-		second = "fix/build",
+		card = "Working fix/build",
 	},
 	{
 		name = "device>project",
 		organize = { "device", "project" },
 		rows = "MacBook Pro,Atlas,Fix the build,Write the docs,Tidy the tests,devbox,Atlas,Profile on the box,Borealis,Ship the release,Answer the review",
 		order = "a1,a2,a3,a5,b1,b2",
-		second = "fix/build",
+		card = "Working fix/build",
 	},
 }
 
-test("every Organize setting, both densities: the tree's rows, levels, ⌘ order and second lines", function()
+test("every Organize setting, both densities: the tree's rows, levels, ⌘ order and cards", function()
 	local app = open()
 	for _, st in SETTINGS do
 		for _, compact in { true, false } do
@@ -150,7 +153,7 @@ test("every Organize setting, both densities: the tree's rows, levels, ⌘ order
 			expect(`{case}: {labels(app)}`).to_be(`{case}: {st.rows}`)
 			expect(`{case} ⌘: {order(app)}`).to_be(`{case} ⌘: {st.order}`)
 			if not compact then
-				expect(`{case} second: {second(app, "Fix the build")}`).to_be(`{case} second: {st.second}`)
+				expect(`{case} card: {card(app, "Fix the build")}`).to_be(`{case} card: {st.card}`)
 			end
 			-- Each level a step further in: an inner group's tile past its
 			-- outer group's, its sessions past both.

@@ -221,6 +221,13 @@ function M.paste_image(): any
 	return ui.call("chat.paste_image", nil)
 end
 
+-- The clipboard's files, each copied into this app's own folder to send
+-- (src/pasted.rs): a promise of them, each as { path, name }, the copy's
+-- where it could be copied and the file's own where it couldn't.
+function M.paste_files(files: { any }): any
+	return ui.call("chat.paste_files", files)
+end
+
 
 -- A prompt that wasn't delivered, sent again.
 function M.retry(id: string, message: string)

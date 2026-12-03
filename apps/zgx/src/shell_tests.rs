@@ -778,7 +778,8 @@ fn removing_a_project_asks_first() {
 #[test]
 fn a_tab_carried_near_an_end_of_its_strip_scrolls_it() {
     let mut app = mount();
-    app.ui.scene.borrow_mut().resize(800., H);
+    // (Tall enough for the sidebar's row clicked below: the rows are cards.)
+    app.ui.scene.borrow_mut().resize(800., 1000.);
     app.frames(30);
     assert!(app.host.run_command("partner_chats"));
     app.frames(10);

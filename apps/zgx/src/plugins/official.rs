@@ -1,14 +1,15 @@
-//! The templates that ship with Zeron beside the default: Zeron v2, the
-//! single-page layout from before Zeron v3 (the default's id stays
-//! `zeron`, whatever its name).
+//! The templates that ship with Zeron beside the default: Zeron v3, the
+//! interface from before Zeron v4, and Zeron v2, the single-page layout
+//! from before Zeron v3 (the default's id stays `zeron`, whatever its
+//! name).
 //!
 //! An official template is like anyone's: a folder of files laid over the
 //! default (`live::compose`). Its files are in the app's own `ui/`, under
 //! `templates/<id>/` (never part of the default's copy: `live::not_the_app`),
 //! with its `.base.json`, the hash of each default file it replaces as it was
 //! when the two were last brought in step (the staleness guard's record:
-//! `tests::zeron_v2_is_in_step_with_the_default`, and `template_status`'s, as
-//! for any template).
+//! `tests::zeron_v3_is_in_step_with_the_default`, and `template_status`'s,
+//! as for any template).
 //!
 //! Each sync of the default's copy writes each one into
 //! `<data>/templates/<id>/` (`install`), rewriting only what changed, so it
@@ -52,12 +53,18 @@ pub struct Official {
 
 /// Every official template, in the order the Templates page lists them
 /// (after the default).
-pub const OFFICIAL: &[Official] =
-    &[Official { id: "zeron-v2", name: "Zeron v2", description: "The single-page layout from before Zeron v3." }];
+pub const OFFICIAL: &[Official] = &[
+    Official {
+        id: "zeron-v3",
+        name: "Zeron v3",
+        description: "The interface from before Zeron v4: every session a line, with a second line under it.",
+    },
+    Official { id: "zeron-v2", name: "Zeron v2", description: "The single-page layout from before Zeron v3." },
+];
 
 /// The default template's name and description (its id is `live::BUILTIN`).
-pub const DEFAULT_NAME: &str = "Zeron v3";
-pub const DEFAULT_DESCRIPTION: &str = "The default interface. Chats can sit side by side.";
+pub const DEFAULT_NAME: &str = "Zeron v4";
+pub const DEFAULT_DESCRIPTION: &str = "The default interface. Chats can sit side by side, and every session reads as a card.";
 
 pub fn find(id: &str) -> Option<Official> {
     OFFICIAL.iter().copied().find(|o| o.id == id)
@@ -310,29 +317,30 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("ui")
     }
 
-    const V2: Official = OFFICIAL[0];
-
-    /// The files Zeron v2 lays over the default, as `ui/templates/zeron-v2`
-    /// has them.
-    fn overlay() -> Vec<String> {
-        live::files(&source(&ui(), &V2), |_| true).into_keys().collect()
+    /// An official template, by its id.
+    fn official(id: &str) -> Official {
+        find(id).unwrap_or_else(|| panic!("no official template {id}"))
     }
 
-    /// The staleness guard. Zeron v2 is the default's single-page layout
-    /// as it stood before Zeron v3: each file it replaces is its own copy,
-    /// which goes stale as the default moves on. Its `.base.json` records
-    /// the hash of each of those default files as it was when v2 was last
-    /// brought in step with it. Change one, and this fails until whoever
-    /// changed it has looked at v2's copy: brought the fix over if it
-    /// applies to the single-page layout (a bug fixed, a renamed ds prop),
-    /// or not (a v3-only change), then recorded it with
-    /// `ZERON_V2_BLESS=1 cargo test --bin zeron-zgx zeron_v2_is_in_step`.
-    #[test]
-    fn zeron_v2_is_in_step_with_the_default() {
-        let src = source(&ui(), &V2);
+    /// The files a template lays over the default, as `ui/templates/<id>`
+    /// has them.
+    fn overlay_of(o: &Official) -> Vec<String> {
+        live::files(&source(&ui(), o), |_| true).into_keys().collect()
+    }
+
+    /// The staleness guard. An official template keeps its own copy of each
+    /// default file it replaces, which goes stale as the default moves on.
+    /// Its `.base.json` records the hash of each of those default files as
+    /// it was when the two were last brought in step. Change one, and this
+    /// fails until whoever changed it has looked at the template's copy:
+    /// brought the fix over if it applies to that layout (a bug fixed, a
+    /// renamed ds prop), or not (a change only the default makes), then
+    /// recorded it with `<BLESS>=1 cargo test --bin zeron-zgx is_in_step`.
+    fn in_step_with_the_default(o: &Official, bless: &str) {
+        let src = source(&ui(), o);
         let base_path = src.join(BASE);
         let base: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(&base_path).unwrap_or_default()).unwrap_or_default();
-        let now: BTreeMap<String, String> = overlay()
+        let now: BTreeMap<String, String> = overlay_of(o)
             .into_iter()
             .map(|rel| {
                 // As the repository holds it: a Windows checkout writes CRLF
@@ -342,7 +350,7 @@ mod tests {
                 (rel, live::hash(text.as_bytes()))
             })
             .collect();
-        if std::env::var_os("ZERON_V2_BLESS").is_some() {
+        if std::env::var_os(bless).is_some() {
             let mut json = serde_json::to_vec_pretty(&now).unwrap();
             json.push(b'\n');
             std::fs::write(&base_path, json).unwrap();
@@ -352,18 +360,35 @@ mod tests {
         let gone: Vec<&String> = base.keys().filter(|rel| !now.contains_key(*rel)).collect();
         assert!(
             moved.is_empty() && gone.is_empty(),
-            "The default's {moved:?} changed since Zeron v2 was last brought in step with it (and {gone:?} left v2). \
-             v2 keeps its own copy of each (ui/templates/zeron-v2/). Bring your change over to v2's copy if it \
-             applies to the single-page layout, then record it: ZERON_V2_BLESS=1 cargo test --bin zeron-zgx zeron_v2_is_in_step"
+            "The default's {moved:?} changed since {} was last brought in step with it (and {gone:?} left it). \
+             It keeps its own copy of each (ui/templates/{}/). Bring your change over to that copy if it \
+             applies to that layout, then record it: {bless}=1 cargo test --bin zeron-zgx is_in_step",
+            o.name,
+            o.id
         );
+    }
+
+    /// Zeron v3 is the default's interface as it stood before Zeron v4:
+    /// every session a line, with a second line under it.
+    #[test]
+    fn zeron_v3_is_in_step_with_the_default() {
+        in_step_with_the_default(&official("zeron-v3"), "ZERON_V3_BLESS");
+    }
+
+    /// Zeron v2 is the default's single-page layout as it stood before
+    /// Zeron v3.
+    #[test]
+    fn zeron_v2_is_in_step_with_the_default() {
+        in_step_with_the_default(&official("zeron-v2"), "ZERON_V2_BLESS");
     }
 
     /// v2 replaces only the files where the two layouts part, each with
     /// something of its own (never the default's bytes again), and none
     /// that are never a template's.
     #[test]
-    fn zeron_v2_differs_from_v3_where_the_layouts_part() {
-        let files = overlay();
+    fn zeron_v2_differs_from_the_default_where_the_layouts_part() {
+        let v2 = official("zeron-v2");
+        let files = overlay_of(&v2);
         assert_eq!(
             files,
             [
@@ -379,32 +404,60 @@ mod tests {
             "Zeron v2's files"
         );
         for rel in &files {
-            let v2 = std::fs::read_to_string(source(&ui(), &V2).join(rel)).unwrap();
-            let v3 = std::fs::read_to_string(ui().join(rel)).unwrap();
-            assert_ne!(v2, v3, "{rel}: v2's copy is the default's own; leave it out of v2");
+            let old = std::fs::read_to_string(source(&ui(), &v2).join(rel)).unwrap();
+            let now = std::fs::read_to_string(ui().join(rel)).unwrap();
+            assert_ne!(old, now, "{rel}: v2's copy is the default's own; leave it out of v2");
             assert!(!live::never_templated(rel), "{rel}");
-            // v2 is one page: none of v3's split chats or inset cards.
-            assert!(!v2.contains("screens/shell/split") && !v2.contains("zeron.inset"), "{rel}: v2 has v3's split or inset");
+            // v2 is one page: none of the default's split chats or inset
+            // cards.
+            assert!(!old.contains("screens/shell/split") && !old.contains("zeron.inset"), "{rel}: v2 has the default's split or inset");
         }
         let page = std::fs::read_to_string(ui().join("screens/shell/page.luau")).unwrap();
-        assert!(page.contains("@app/screens/shell/split"), "v3's page lays out split chats");
+        assert!(page.contains("@app/screens/shell/split"), "the default's page lays out split chats");
         assert!(ui().join("screens/shell/split.luau").is_file());
+    }
+
+    /// v3 is the default's interface as it stood before v4: the session
+    /// rows the default has since turned into cards. It keeps its own copy
+    /// of each file they part in, and only those.
+    #[test]
+    fn zeron_v3_differs_from_the_default_where_the_layouts_part() {
+        let v3 = official("zeron-v3");
+        let files = overlay_of(&v3);
+        assert_eq!(files, ["ds/panel_home.luau", "ds/session_row.luau", "ds/sidebar.luau"], "Zeron v3's files");
+        for rel in &files {
+            let old = std::fs::read_to_string(source(&ui(), &v3).join(rel)).unwrap();
+            let now = std::fs::read_to_string(ui().join(rel)).unwrap();
+            assert_ne!(old, now, "{rel}: v3's copy is the default's own; leave it out of v3");
+            assert!(!live::never_templated(rel), "{rel}");
+        }
+        // v3's rows are lines with a second line under them; the default's
+        // are cards.
+        let row = std::fs::read_to_string(source(&ui(), &v3).join("ds/session_row.luau")).unwrap();
+        assert!(row.contains("M.second_line"), "v3's rows have a second line");
+        let now = std::fs::read_to_string(ui().join("ds/session_row.luau")).unwrap();
+        assert!(now.contains("function M.Card("), "the default's rows are cards");
+        let sidebar = std::fs::read_to_string(ui().join("ds/sidebar.luau")).unwrap();
+        assert!(!sidebar.contains("SessionRow.second_line"), "the default's rows are no second line");
+        // The second line itself stays, for the v2 template's rows.
+        assert!(now.contains("function M.second_line("), "the default keeps the second line Zeron v2's rows draw");
     }
 
     #[test]
     fn zeron_v2_installs_as_zeron_s_and_never_over_yours() {
+        let v2 = official("zeron-v2");
         let t = dir("install");
         // Yours, under v2's id.
         write(&t, "zeron-v2/zeron-template.json", r#"{"name":"My v2","author":"you"}"#);
         write(&t, "zeron-v2/screens/shell/page.luau", "-- mine");
         let ids = install(&ui(), &t);
-        assert_eq!(ids, ["zeron-v2-2"]);
+        assert_eq!(ids, ["zeron-v3", "zeron-v2-2"]);
         assert_eq!(std::fs::read_to_string(t.join("zeron-v2/screens/shell/page.luau")).unwrap(), "-- mine", "yours, untouched");
         assert!(verified_at(&ui(), &t.join("zeron-v2")).is_none());
         let at = t.join("zeron-v2-2");
-        assert_eq!(verified_at(&ui(), &at), Some(V2));
+        assert_eq!(verified_at(&ui(), &at), Some(v2));
         let held: Vec<String> = contents(&at).unwrap().into_keys().collect();
-        let mut want: Vec<String> = overlay();
+        let mut want: Vec<String> = overlay_of(&v2);
         want.extend([BASE.to_string(), MANIFEST.to_string()]);
         want.sort();
         assert_eq!(held, want, "its interface, its .base.json and its manifest: nothing else");
@@ -420,16 +473,16 @@ mod tests {
         write(&t, "zeron-v2-2/screens/shell/page.luau", "ui.call('terminal.start', {})");
         assert!(verified_at(&ui(), &at).is_none());
         install(&ui(), &t);
-        assert_eq!(verified_at(&ui(), &at), Some(V2));
+        assert_eq!(verified_at(&ui(), &at), Some(v2));
         // A file an earlier Zeron wrote and this one doesn't: gone. One
         // added by someone: the folder isn't Zeron's any more.
         write(&t, "zeron-v2-2/.base.json", r#"{"screens/old.luau":"x"}"#);
         write(&t, "zeron-v2-2/screens/old.luau", "-- an earlier v2's");
         install(&ui(), &t);
         assert!(!at.join("screens/old.luau").exists());
-        assert_eq!(verified_at(&ui(), &at), Some(V2));
+        assert_eq!(verified_at(&ui(), &at), Some(v2));
         write(&t, "zeron-v2-2/screens/extra.luau", "-- an agent's");
-        assert!(!ours(&at, &V2, &wanted(&ui(), &V2, "zeron-v2-2")));
+        assert!(!ours(&at, &v2, &wanted(&ui(), &v2, "zeron-v2-2")));
         // Set aside (an agent's delete, by hand): a look puts it back.
         assert!(!missing(&ui(), &t));
         let gone = dir("missing");
@@ -439,7 +492,7 @@ mod tests {
         assert!(!missing(&ui(), &gone));
         std::fs::remove_dir_all(gone.join("zeron-v2")).unwrap();
         assert!(missing(&ui(), &gone));
-        assert_eq!(install(&ui(), &t), ["zeron-v2-3"]);
+        assert_eq!(install(&ui(), &t), ["zeron-v3", "zeron-v2-3"]);
         assert_eq!(std::fs::read_to_string(at.join("screens/extra.luau")).unwrap(), "-- an agent's");
     }
 
@@ -448,6 +501,7 @@ mod tests {
     /// listed or trusted as Zeron's unless it's this build's, byte for byte.
     #[test]
     fn a_folder_posing_as_zeron_v2_is_never_zeron_s() {
+        let v2 = official("zeron-v2");
         let t = dir("posing");
         install(&ui(), &t);
         let at = t.join("zeron-v2");
@@ -457,7 +511,7 @@ mod tests {
         assert!(verified_at(&ui(), &at).is_none());
         // Marked, at another id.
         let elsewhere = t.join("my-v2");
-        for (rel, bytes) in wanted(&ui(), &V2, "my-v2") {
+        for (rel, bytes) in wanted(&ui(), &v2, "my-v2") {
             let path = elsewhere.join(&rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, bytes).unwrap();
@@ -480,7 +534,12 @@ mod tests {
         std::fs::remove_file(t.join("zeron-v2/.imported.json")).unwrap();
         write(&t, ".zeron/zeron-template.json", r#"{"name":"Zeron v3","author":"Zeron"}"#);
         let listed = live::installed(&t);
-        assert_eq!(listed.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), [live::BUILTIN, "zeron-v2", "my-v2"], "the default, Zeron's, then the rest");
-        assert_eq!(listed[1].official, Some(V2));
+        assert_eq!(
+            listed.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            [live::BUILTIN, "zeron-v3", "zeron-v2", "my-v2"],
+            "the default, Zeron's, then the rest"
+        );
+        assert_eq!(listed[1].official, Some(official("zeron-v3")));
+        assert_eq!(listed[2].official, Some(v2));
     }
 }
