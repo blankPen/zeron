@@ -276,6 +276,33 @@ async fn pair_devices(relay_url: &str, a_dir: &Path, b_dir: &Path) -> (Pairing, 
     (a, b)
 }
 
+/// A git repository with one branch besides the default, so a branch listing
+/// has something to find.
+fn make_repo(dir: &Path) -> PathBuf {
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .expect("git runs");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.email", "zeron@example.com"]);
+    git(&["config", "user.name", "Zeron"]);
+    std::fs::write(repo.join("README.md"), b"# zeron\n").expect("readme");
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "init"]);
+    git(&["branch", "feature/remote"]);
+    repo
+}
+
 /// After pairing: A creates a chat and runs a mock turn; B sees the chat in
 /// its registry and the transcript through the sealed chat room.
 #[tokio::test(flavor = "multi_thread")]
@@ -305,7 +332,7 @@ async fn a_paired_device_receives_anothers_session_through_the_relay() {
         .as_str()
         .expect("deviceId")
         .to_owned();
-    assert_ne!(a_device, a.device_id(), "workspace and pairing ids differ");
+    assert_eq!(a_device, a.device_id(), "the device id is the pairing id");
 
     // B watches the workspace before A writes, so the arrival is the sync.
     let mut b_chats = b_rpc
@@ -392,6 +419,187 @@ async fn a_paired_device_receives_anothers_session_through_the_relay() {
         saw_prompt && saw_reply,
         "B did not receive the whole turn: {transcript}"
     );
+
+    stop_engine(&a_rpc, a_daemon).await;
+    stop_engine(&b_rpc, b_daemon).await;
+}
+
+/// After pairing, A reaches B's data **through the relay**: the folder
+/// listing of B's disk, the branches of B's repository, a project created on
+/// B, and a session A hands to B.
+///
+/// This is the "new project → browse the other device's folders" check: the
+/// ids A addresses B by must be the ones the relay knows B by, or every
+/// forwarded call dies at the door with "unknown device".
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_device_reaches_the_other_device_over_the_relay() {
+    let external = std::env::var("ZERON_PAIRING_E2E_RELAY").ok();
+    if external.is_none() && !relay_available() {
+        return;
+    }
+    let db = tempfile::tempdir().expect("relay db dir");
+    let relay = match external {
+        Some(url) => Relay { child: None, url },
+        None => start_relay(&db.path().join("relay.sqlite")),
+    };
+
+    let a_dir = tempfile::tempdir().expect("device A dir");
+    let b_dir = tempfile::tempdir().expect("device B dir");
+    let (_a, b) = pair_devices(&relay.url, a_dir.path(), b_dir.path()).await;
+
+    // B's disk: a folder with a file, and a repository with a branch.
+    let folder = b_dir.path().join("projects").join("demo");
+    std::fs::create_dir_all(&folder).expect("B's folder");
+    std::fs::write(folder.join("notes.txt"), b"on B's disk\n").expect("B's file");
+    let repo = make_repo(b_dir.path());
+
+    let (a_daemon, a_rpc) = start_engine(a_dir.path(), &relay.url).await;
+    let (b_daemon, b_rpc) = start_engine(b_dir.path(), &relay.url).await;
+
+    // The id A addresses B by is the one the relay knows B by: the pairing
+    // fingerprint. Two ids for one device would make every forwarded call
+    // address a device the relay has never heard of.
+    let b_device = b.device_id().to_owned();
+    let b_engine_device = b_rpc
+        .call(methods::LOCAL_DEVICE, json!({}))
+        .await
+        .expect("B's device id")["deviceId"]
+        .as_str()
+        .expect("deviceId")
+        .to_owned();
+    assert_eq!(
+        b_engine_device, b_device,
+        "the engine's device id is the pairing id the relay knows"
+    );
+
+    // A sees B in its device list (the registry room carries the row).
+    let mut a_devices = a_rpc
+        .subscribe(methods::WATCH_DEVICES, json!({}))
+        .await
+        .expect("A watches devices");
+    watch_until(&mut a_devices, "A sees B's device", |value| {
+        value
+            .as_array()
+            .is_some_and(|devices| devices.iter().any(|device| device["id"] == b_device))
+    })
+    .await;
+
+    // The files: B's folder listing, over the relay.
+    let listing = a_rpc
+        .call(
+            methods::LIST_FOLDERS,
+            json!({ "path": folder.to_string_lossy(), "targetDeviceId": b_device }),
+        )
+        .await
+        .expect("A lists B's folders");
+    let names: Vec<&str> = listing["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter_map(|entry| entry["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"notes.txt"),
+        "A did not see B's file: {names:?}"
+    );
+
+    // The branches: B's repository branches, over the relay.
+    let branches = a_rpc
+        .call(
+            methods::LIST_BRANCHES,
+            json!({ "repoPath": repo.to_string_lossy(), "targetDeviceId": b_device }),
+        )
+        .await
+        .expect("A lists B's branches");
+    let branches: Vec<&str> = branches
+        .as_array()
+        .expect("branches")
+        .iter()
+        .filter_map(|branch| branch.as_str())
+        .collect();
+    assert!(
+        branches.contains(&"feature/remote"),
+        "A did not see B's branch: {branches:?}"
+    );
+
+    // The project: a space on B's disk, created from A.
+    let mut b_spaces = b_rpc
+        .subscribe(methods::WATCH_SPACES, json!({}))
+        .await
+        .expect("B watches spaces");
+    a_rpc
+        .call(
+            methods::MUTATE,
+            json!({
+                "op": "createSpace",
+                "spaceId": "space-on-b",
+                "deviceId": b_device,
+                "path": folder.to_string_lossy(),
+                "gitDetected": false,
+            }),
+        )
+        .await
+        .expect("A creates a project on B");
+    watch_until(&mut b_spaces, "B sees the project", |value| {
+        value
+            .as_array()
+            .is_some_and(|spaces| spaces.iter().any(|space| space["id"] == "space-on-b"))
+    })
+    .await;
+
+    // The session: A starts a chat hosted on B and sends it a message; B runs it.
+    const CHAT: &str = "chat-on-b";
+    let mut b_messages = b_rpc
+        .subscribe(methods::WATCH_DOC_MESSAGES, json!({ "chatId": CHAT }))
+        .await
+        .expect("B watches the transcript");
+    a_rpc
+        .call(
+            methods::MUTATE,
+            json!({ "op": "createChat", "chatId": CHAT, "deviceId": b_device }),
+        )
+        .await
+        .expect("A creates the chat on B");
+    let command = zeron_doc::SessionCommandPayload::Run {
+        message_id: "hello-b".into(),
+        request: zeron_proto::RunRequest {
+            mcp: None,
+            prompt: "run this on device B".into(),
+            harness: Some(HarnessId::Mock),
+            model: None,
+            reasoning: None,
+            model_options: Default::default(),
+            cwd: b_dir.path().display().to_string(),
+            sandbox: zeron_proto::SandboxLevel::WorkspaceWrite,
+            auto_approve: false,
+            access: Default::default(),
+            plan: false,
+            code_mode: false,
+            zeron_mcp_only: false,
+            attachments: Vec::new(),
+            worktree: None,
+            resume: None,
+            env: Default::default(),
+            extra_mcp: Vec::new(),
+        },
+    };
+    a_rpc
+        .call(
+            methods::QUEUE_COMMAND,
+            json!({ "chatId": CHAT, "command": command }),
+        )
+        .await
+        .expect("A sends the session to B");
+    // Frames are deltas: the prompt and the reply arrive in different ones.
+    let mut saw_prompt = false;
+    let mut saw_reply = false;
+    watch_until(&mut b_messages, "B runs the session", |value| {
+        let frame = value.to_string();
+        saw_prompt |= frame.contains("run this on device B");
+        saw_reply |= frame.contains("Streaming pipeline");
+        saw_prompt && saw_reply
+    })
+    .await;
 
     stop_engine(&a_rpc, a_daemon).await;
     stop_engine(&b_rpc, b_daemon).await;

@@ -262,7 +262,8 @@ impl EngineCore {
         // SQLite snapshots + journals. Taken before any store opens or the IPC
         // port binds; held (and kernel-released on crash) for the engine's life.
         let lock = InstanceLock::acquire(data_dir)?;
-        Self::assemble_with_profile_locked(profile, registry, default_harness, edge, lock)
+        let device = device_identity(data_dir)?;
+        Self::assemble_with_profile_locked(profile, registry, default_harness, edge, lock, device)
     }
 
     /// Assemble against a pre-acquired [`InstanceLock`]. The headed app takes
@@ -274,6 +275,7 @@ impl EngineCore {
         default_harness: HarnessId,
         edge: Option<EdgeConfig>,
         lock: InstanceLock,
+        device: DeviceIdentity,
     ) -> Result<Self, EngineError> {
         let data_dir = profile.device_root();
         std::fs::create_dir_all(data_dir)?;
@@ -284,7 +286,8 @@ impl EngineCore {
         let agent_ledger = zeron_harness::process::registry::attach(data_dir);
         zeron_harness::process::registry::sweep_in_background(data_dir);
         let legacy_uploads_root = profile.claim_legacy_uploads_root()?;
-        let device_id = load_or_create_device_id(data_dir)?;
+        let device_id = device.id.clone();
+        let previous_device_id = device.previous.clone();
         // This device's harness enablement (Settings → Providers) rides the
         // engine data dir — per-device, like the CLI installs it gates.
         registry.load_prefs(data_dir);
@@ -325,6 +328,11 @@ impl EngineCore {
                 local_only: matches!(profile.scope(), WorkspaceScope::Local),
             },
         )?;
+        // The device's id changed (pairing took over from the legacy UUID):
+        // the rows the old id hosted are this device's own.
+        if let Some(previous) = previous_device_id.as_deref() {
+            workspace.rekey_device_rows(previous, &device_id)?;
+        }
         doc_host.set_workspace(workspace.clone());
         async_delegation.set_workspace(workspace.clone());
         doc_host.set_sessions(sessions.clone());
@@ -880,9 +888,7 @@ impl Engine {
         // Device pairing (`docs/plans/2026-12-02-device-pairing.md`) is the
         // identity: a launch pairs this device with another's code.
         // `ZERON_PAIRING=0` still starts the dev identity, for tests.
-        auth_config.pairing = std::env::var("ZERON_PAIRING")
-            .map(|value| !matches!(value.trim(), "0" | "false" | "no"))
-            .unwrap_or(true);
+        auth_config.pairing = pairing_enabled();
         if let Some(token) = &config.edge_token {
             auth_config.dev_user_id = token.clone();
         }
@@ -994,7 +1000,7 @@ impl Engine {
     ) -> Result<EngineInfo, EngineError> {
         std::fs::create_dir_all(&config.data_dir)?;
         Ok(EngineInfo {
-            device_id: load_or_create_device_id(&config.data_dir)?,
+            device_id: device_identity(&config.data_dir)?.id,
             workspace_scope,
             cursor_sdk_version: Some(zeron_harness::CursorHarness::sdk_version().into()),
             capabilities: {
@@ -1069,7 +1075,8 @@ impl Engine {
             // burning attempts. No-op on platforms without a monitor.
             zeron_sync::net_path::spawn_path_monitor();
         }
-        let device_id = load_or_create_device_id(profile.device_root())?;
+        let device = device_identity(profile.device_root())?;
+        let device_id = device.id.clone();
         let edge = edge_enabled.then(|| {
             EdgeConfig::new(config.edge_url.clone(), Arc::new(auth.clone()))
                 .with_device(device_id)
@@ -1089,6 +1096,7 @@ impl Engine {
                 config.default_harness,
                 edge.clone(),
                 lock,
+                device,
             )?,
             None => EngineCore::assemble_with_profile(
                 profile,
@@ -1634,6 +1642,71 @@ fn env_or(key: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
+/// Whether this engine runs in device-pairing mode
+/// (`docs/plans/2026-12-02-device-pairing.md`): the device's own key is its
+/// identity, and the group replaces the organization. `ZERON_PAIRING=0` keeps
+/// the historical account/dev identity, for tests.
+pub fn pairing_enabled() -> bool {
+    std::env::var("ZERON_PAIRING")
+        .map(|value| !matches!(value.trim(), "0" | "false" | "no"))
+        .unwrap_or(true)
+}
+
+/// This installation's device identity: the id peers address this device by,
+/// plus the id it used before (when the identity changed).
+///
+/// In pairing mode the id IS the device's fingerprint — the relay knows
+/// devices by that id, the workspace's device rows carry it, and every
+/// peer-to-peer call is addressed by it. Installations that predate pairing
+/// minted a UUID instead; the fingerprint takes over and the old id is
+/// reported, so the rows it hosted can be re-keyed instead of orphaned.
+#[derive(Debug, Clone)]
+pub struct DeviceIdentity {
+    /// The id this device is known by.
+    pub id: String,
+    /// The id this device used before, when the identity changed.
+    pub previous: Option<String>,
+}
+
+/// This installation's device identity.
+pub fn device_identity(data_dir: &Path) -> Result<DeviceIdentity, EngineError> {
+    std::fs::create_dir_all(data_dir)?;
+    let pairing_id = if pairing_enabled() {
+        // The pairing identity is created once per data dir; hold the identity
+        // lock so two processes racing for it cannot end up with two ids.
+        let _identity_lock = DeviceIdentityLock::acquire(data_dir)?;
+        zeron_client::pairing::DeviceIdentity::load(data_dir)
+            .ok()
+            .flatten()
+            .map(|identity| identity.device_id().to_owned())
+    } else {
+        None
+    };
+    let stored = read_device_id(data_dir)?;
+    Ok(match pairing_id {
+        Some(id) => DeviceIdentity {
+            previous: stored.filter(|old| old != &id),
+            id,
+        },
+        // No pairing identity: the installation's own id file.
+        None => DeviceIdentity {
+            id: load_or_create_device_id(data_dir)?,
+            previous: None,
+        },
+    })
+}
+
+/// The device id file's content, when it holds one.
+fn read_device_id(data_dir: &Path) -> Result<Option<String>, EngineError> {
+    match std::fs::read_to_string(data_dir.join("device-id")) {
+        Ok(id) if !id.trim().is_empty() => Ok(Some(id.trim().to_string())),
+        // An empty file is a crash artefact: it holds no identity to keep.
+        Ok(_) => Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
 /// Stable per-installation device id, persisted at `{data_dir}/device-id`.
 fn load_or_create_device_id(data_dir: &Path) -> Result<String, EngineError> {
     std::fs::create_dir_all(data_dir)?;
@@ -1710,6 +1783,21 @@ fn load_or_create_device_id(data_dir: &Path) -> Result<String, EngineError> {
 
 struct DeviceIdentityLock {
     _file: std::fs::File,
+}
+
+/// This data dir's device-identity lock, held while an identity is created.
+///
+/// The OS releases it when the process dies, so it cannot strand an
+/// installation; a failure to take it is not fatal (the identity is still
+/// created, two racing processes may disagree on it).
+pub(crate) fn identity_lock(data_dir: &Path) -> Option<DeviceIdentityLock> {
+    match DeviceIdentityLock::acquire(data_dir) {
+        Ok(lock) => Some(lock),
+        Err(err) => {
+            tracing::warn!(error = %err, "could not lock the device identity");
+            None
+        }
+    }
 }
 
 impl DeviceIdentityLock {
