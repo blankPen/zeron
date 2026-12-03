@@ -374,7 +374,7 @@ local function project_row(_p: sessions.Project, _i: number, p: State<sessions.P
 				end,
 				Menu.Row {
 					icon = "folder",
-					label = locale.s("settings.projects.show"),
+					label = locale.s("settings.projects.show", { platform = locale.platform() }),
 					on_click = function()
 						menu_open:set(false)
 						local now = p:peek()
