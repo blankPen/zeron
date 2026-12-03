@@ -177,8 +177,8 @@ export type LaneGroup = { key: string, name: string, kind: "project" | "device",
 -- A lane, as it comes: what it is, and where it runs. Its `status` as it
 -- should show (done or failed only while unseen); `at` when it last moved,
 -- `created` when it was made (the view's Sort); its project and device
--- (its group, its second line, its title's tile, as the sidebar's view
--- shows them; a lane with neither stands in one list).
+-- (its group, its card's lines, its tile, as the sidebar's view shows
+-- them; a lane with neither stands in one list).
 export type Lane = {
 	id: string,
 	title: string,
@@ -360,12 +360,14 @@ function M.Lanes(props: LanesProps): Node
 			here = d ~= nil and d.here == true,
 		}
 	end
-	-- Its second line, by the sidebar's rule (ds/session_row `detail`).
-	local function detail_of(l: Lane): string
+	-- Its card's context, by the sidebar's rule (ds/session_row
+	-- `card_lines`): where it runs, and what it works on.
+	local function card_of(l: Lane): (string, string)
 		if l.detail then
-			return l.detail
+			-- (A port's own line: what it runs on, under its title.)
+			return "", l.detail
 		end
-		return SessionRow.detail(
+		local where, branch, device = SessionRow.card_lines(
 			if l.project then l.project.name else nil,
 			if l.device then l.device.name else nil,
 			l.branch,
@@ -373,6 +375,7 @@ function M.Lanes(props: LanesProps): Node
 			on("location"),
 			on("branch")
 		)
+		return where, SessionRow.card_under(branch, device)
 	end
 	-- When it moved, or was made, as the view sorts.
 	local function sort_key(l: Lane): number
@@ -575,11 +578,17 @@ function M.Lanes(props: LanesProps): Node
 		solo_state:set(if now then table.clone(now) else nil)
 	end)
 	-- Each row's height in the list (with the list's gap under it): a lane's
-	-- as the sidebar's density makes it, a header's and a pager's a line.
+	-- as the sidebar's density and the lane's own state make it, a header's
+	-- and a pager's a line.
 	local GAP = M.LANE_H - SessionRow.SLOT
 	local function item_h(it: Item): number
 		if it.kind == "lane" then
-			return SessionRow.row_h(compact(), detail_of(it.lane :: Lane)) + GAP
+			local lane = it.lane :: Lane
+			local _, under = card_of(lane)
+			-- (Every lane the full card, as the sidebar's sessions: its
+			-- lists show none archived.)
+			local card = true
+			return SessionRow.row_h(compact(), card, under, harness()) + GAP
 		end
 		return M.LANE_H
 	end
@@ -841,13 +850,20 @@ function M.Lanes(props: LanesProps): Node
 			tooltip_placement = if tip then require("@self/icon_button").placement("left") else nil,
 			SessionRow.Row {
 				compact = compact,
-				detail = function(): string
-					return detail_of(lane())
+				-- (Its card's lines: where it runs, and what it works on.)
+				where = function(): string
+					local where = card_of(lane())
+					return where
+				end,
+				under = function(): string
+					local _, under = card_of(lane())
+					return under
 				end,
 				branch = function(): boolean
 					return on("branch") and lane().branch ~= nil
 				end,
-				-- Its project's tile beside its title, while the view shows it.
+				-- Its project's tile on the card's first line, while the view
+				-- shows it.
 				title_lead = ui.presence(function(): string
 					local p = lane().project
 					return if p then `{p.name}\0{p.hue or ""}\0{p.src or ""}\0{p.emoji or ""}` else ""
@@ -893,9 +909,11 @@ function M.Lanes(props: LanesProps): Node
 					end
 					else nil,
 				action = if props.on_archive
-					then SessionRow.corner_button("ds.sidebar.archive", "archive-minimalistic", function()
-						(props.on_archive :: (Lane) -> ())(lane())
-					end)
+					then function(): Node
+						return SessionRow.corner_button("ds.sidebar.archive", "archive-minimalistic", function()
+							(props.on_archive :: (Lane) -> ())(lane())
+						end)
+					end
 					else nil,
 			},
 		}

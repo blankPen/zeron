@@ -14,7 +14,9 @@ local mac = false
 
 local function open(): any
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 900)
+	-- (Tall enough for the whole list: the rows are cards now, and the
+	-- jumps' rows are all in view.)
+	app:resize(1200, 1300)
 	app:frames(30)
 	mac = app:has(`{SIDE} >> "⌘N"`)
 	expect(mac or app:has(`{SIDE} >> "Ctrl+N"`)).to_be(true)
@@ -91,8 +93,9 @@ local function box(app: any, sel: string): (number, number, number, number)
 end
 
 -- A jump's keys take the corner's place, as wide as they need: Ctrl+1 is
--- wider than ⌘1 or a time, and the subagents pill before it gives way,
--- never drawn over; within the row, at the sidebar's width and narrowed.
+-- wider than ⌘1 or a time. The card's corner is on its first line, the
+-- subagents pill on the title's: they never draw over each other, and the
+-- keys end inside the row, at the sidebar's width and narrowed.
 test("a jump's keys take the corner's width, the pill beside it never under them", function()
 	local app = open()
 	app:command("subagents_3")
@@ -108,11 +111,13 @@ test("a jump's keys take the corner's width, the pill beside it never under them
 		hold(app, true)
 		app:frames(4)
 		expect(wears(app, "Fix the build")).to_be(keys(1))
-		local hx, _, hw = box(app, `{row} >> "{keys(1)}"`)
-		local px, _, pw = box(app, pill)
+		local hx, hy, hw, hh = box(app, `{row} >> "{keys(1)}"`)
+		local px, py, pw, ph = box(app, pill)
 		local rx, _, rw = box(app, row)
-		-- The pill ends before the keys start; the keys end inside the row.
-		expect(`{width}: pill ends {px + pw}, keys start {hx}`).to_be(`{width}: pill ends {px + pw}, keys start {math.max(hx, px + pw)}`)
+		-- The pill and the keys are clear of each other (they share no
+		-- line, or no span of it); the keys end inside the row.
+		local clear = hy + hh <= py or py + ph <= hy or hx + hw <= px or px + pw <= hx
+		expect(`{width}: keys {hx},{hy} {hw}x{hh}, pill {px},{py} {pw}x{ph}: clear {clear}`).to_be(`{width}: keys {hx},{hy} {hw}x{hh}, pill {px},{py} {pw}x{ph}: clear true`)
 		expect(hx + hw <= rx + rw).to_be(true)
 		hold(app, false)
 		app:frames(4)

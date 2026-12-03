@@ -1253,7 +1253,7 @@ fn palette_commands(bar: &[zgx_desktop::AppMenu], all: &[zgx_script::Command]) -
 
 /// A menu item run from the command palette (`app.run_menu_command`, the
 /// id `palette_commands` gave it), on the next turn, as its menu item would:
-/// the host's way back to Zeron v3, or a script's command. A plugin's waits
+/// the host's way back to Zeron v4, or a script's command. A plugin's waits
 /// until a template in preview is kept, as the host's dangerous actions do.
 fn run_menu_command(host: &ScriptHost, id: &str) {
     if id.starts_with(menu_bar::HOST_COMMANDS) {

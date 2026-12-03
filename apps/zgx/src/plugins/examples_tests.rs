@@ -740,9 +740,11 @@ fn sidebar_backsteps(steps: usize) -> (Vec<(usize, f32)>, TestApp) {
 #[test]
 fn the_sidebar_never_scrolls_back_as_pull_requests_arrive() {
     let (back, mut app) = sidebar_backsteps(40);
-    // (It went down the list, badges in its rows.)
-    assert!(app.texts().iter().any(|t| t == "Session 25"), "{:?}", app.texts());
-    assert!(app.texts().iter().filter(|t| t.parse::<u32>().is_ok()).count() >= 10);
+    // (It went down the list, badges in its rows: the rows are cards now,
+    // so the view holds fewer of them than it did: five at the least.)
+    let down = (10..=1500).any(|n| app.texts().iter().any(|t| t == &format!("Session {n}")));
+    assert!(down, "the sidebar went down the list: {:?}", app.texts());
+    assert!(app.texts().iter().filter(|t| t.parse::<u32>().is_ok()).count() >= 5);
     assert!(back.is_empty(), "the sidebar moved back while wheeled down: {back:?}");
     assert_eq!(app.error(), None);
 }

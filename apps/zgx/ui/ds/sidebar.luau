@@ -3,9 +3,14 @@
 -- you at the foot.
 --
 -- Two densities, as Zeron's: compact (a line a session: its glyph, its
--- title, its time) and regular (a second line under the title: its agent,
--- device and branch). Collapsed, it slides away whole; its rail, if the app
--- shows one (`island = true`), floats at the window's bottom left.
+-- title, its time) and regular (a card: its project and device over the
+-- title, its branch and agent under it). A card's size follows the session:
+-- every one wears the full card, as T3Code's do (its corner a state's word
+-- or how long ago it moved, its branch under it), but the archived ones,
+-- which keep the small card: the project over the title and nothing under
+-- it (the person's rule: the archived rows stay as they were). Collapsed, it
+-- slides away whole; its rail, if the app shows one (`island = true`),
+-- floats at the window's bottom left.
 --
 -- One frame for all of it: every row has a leading slot (30 points, at the
 -- same place at any width) for its glyph, and its words beside it.
@@ -13,8 +18,8 @@
 -- stays moves: the words slide under its edge (they keep their width, so
 -- nothing re-truncates on the way), sessions fold into their project, and
 -- each project's tile takes a badge for its most pressing session; a tile
--- opens its sessions beside the rail. Changing density grows each row and
--- fades its second line in under the first, on the same ease.
+-- opens its sessions beside the rail. Changing density grows each row into
+-- its card, its lines over and under the title, or folds it back to one.
 --
 -- A session's slot says which agent it is; its corner, its state (the
 -- working ring, a question waiting on you, an approval, a failure, work done
@@ -75,7 +80,8 @@ export type Session = {
 	-- 3h, 1d, 2w), or text as it should read.
 	time: (number | string)?,
 	agent: Mark.Name?,
-	-- Regular's second line: where it runs and on what.
+	-- Its card: where it runs (its device) and what it works on (its
+	-- branch).
 	device: string?,
 	branch: string?,
 	-- Subagents and side chats working under it (Zeron's "● N" pill beside
@@ -114,9 +120,9 @@ export type User = { id: string?, name: string, avatar: string? }
 -- an old single choice, "project", reads as its one level).
 export type Organize = string
 -- Which of a session's details show (Zeron's Show): its branch and where it
--- runs (regular's second line), its pull request, its harness (the agent's
--- mark leading the row), its project's icon (beside its title, where the
--- group isn't its project already).
+-- runs (the card's lines), its pull request, its harness (the agent's mark,
+-- at the card's corner), its project's icon (the card's first line, where
+-- the group isn't its project already).
 export type Details = {
 	branch: State<boolean>,
 	pr: State<boolean>,
@@ -290,9 +296,11 @@ export type Props = {
 local WIDE, PAD, SLOT = 256, 8, 30
 -- How far it resizes (Zeron's: 242 to 400, 256 by default).
 local MIN_W, MAX_W = 242, 400
--- A regular session row: two lines (the title's 17, a gap, the detail's 14)
--- inside a compact row's top and bottom inset.
-local TALL = 46
+-- A session row's card: three lines (where it runs, its title, what it
+-- works on) with the gaps between them, the way the app's lists of threads
+-- read: the project and its name above, the title the row's own, the
+-- branch and the agent's mark under it (ds/session_row's card, the panel
+-- home's rows too).
 -- A section's title (Pinned, yours, the groups'): a short row over its
 -- sessions.
 local TITLE = 24
@@ -515,7 +523,9 @@ return ui.component(function(props: Props): Node
 		return if collapsed:get() then 0 else 1
 	end, FADE)
 	-- Its view options: how it groups, and what a session shows.
-	local organize: State<any> = props.organize or ui.use_state({ "project" } :: any)
+	-- (Zeron v4: one list of session cards, each carrying its project. The
+	-- tree is there to be asked for, in Organize.)
+	local organize: State<any> = props.organize or ui.use_state({} :: any)
 	-- Both levels in the order the view menu's rows stand (one off, still
 	-- in its place): Organize is those on, in this order.
 	local organize_order: State<{ string }> = props.organize_order or ui.use_state({ "project", "device" })
@@ -733,19 +743,44 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local function hinting(): boolean
 		return props.jump_hints ~= nil and props.jump_hints() and not railed()
 	end
-	-- Regular's second line: where it runs (what its group doesn't say),
-	-- then its branch, as the view shows them (ds/session_row's rule, the
-	-- panel home's lists' too).
-	local function detail(s: Session, by: Organize): string
+	-- A session card's context: where it runs (the project's name, or the
+	-- device's when the project is the group's above it) and what it works
+	-- on (its branch, and the device when the project stands above it).
+	local function card_lines(s: Session, by: Organize): (string, string, string)
 		local p = project_of(s.id)
-		return SessionRow.detail(if p then p.name else nil, s.device, s.branch, by, details.location:get(), details.branch:get())
+		return SessionRow.card_lines(
+			if p then p.name else nil,
+			s.device,
+			s.branch,
+			by,
+			details.location:get(),
+			details.branch:get()
+		)
 	end
-	-- A session's height: regular, two lines while it has a second to show.
+	-- Whether the session is in a state (at work, or waiting on you): it
+	-- never folds away with its group.
+	local function in_state(s: Session): boolean
+		local cur = index:get().by_id[s.id] or s
+		return cur.status ~= nil
+	end
+	-- Whether the session is archived (it shows only on the Archived shelf):
+	-- the only rows that keep the small card. Every other wears the full
+	-- card, as T3Code's cards do, whether in a state or only a time ago it
+	-- moved.
+	local function archived(s: Session): boolean
+		return index:get().archived[s.id] ~= nil
+	end
+	-- A session's height: the full card (its three lines) while it is
+	-- regular, the small card (its two) while it is regular and archived,
+	-- one line while it is compact.
 	local function session_h(s: Session, by: Organize): number
-		if compact:get() or detail(s, by) == "" then
-			return SLOT
-		end
-		return TALL
+		local _, branch, device = card_lines(s, by)
+		return SessionRow.row_h(
+			compact:get(),
+			not archived(s),
+			SessionRow.card_under(branch, device),
+			details.harness:get()
+		)
 	end
 	-- Where the pointer is (window height) as a drag moves over the list,
 	-- for scrolling it near its ends; and whether a section is being
@@ -1162,8 +1197,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	end
 	-- Whether a session asks to be seen: in a state, or the one open.
 	local function active(s: Session): boolean
-		local cur = index:get().by_id[s.id] or s
-		return cur.status ~= nil
+		return in_state(s)
 	end
 
 	local pr_badge = SessionRow.pr_badge
@@ -1307,16 +1341,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		-- The session as it stands: what the row shows of it follows it.
 		local cur = now_of(s)
-		local function second_line(): boolean
-			return not compact:get() and detail(cur(), by_here:get()) ~= ""
+		-- The card's context, as it stands now.
+		local function card_where(): string
+			local where = card_lines(cur(), by_here:get())
+			return where
 		end
-		-- Regular's second line: where it runs, and on what (its branch's
-		-- glyph leading while the branch shows).
-		local second = SessionRow.second_line(function(): string
-			return detail(cur(), by_here:get())
-		end, function(): boolean
-			return details.branch:get() and cur().branch ~= nil
-		end, second_line, fades)
+		local function card_branch(): string
+			local _, branch = card_lines(cur(), by_here:get())
+			return branch
+		end
+		local function card_under(): string
+			local _, branch, device = card_lines(cur(), by_here:get())
+			return SessionRow.card_under(branch, device)
+		end
 		-- Whether it's open, and whether it can be picked out with others (in
 		-- the list itself, off the shelf) and is.
 		-- (Every chat of the split showing is open too.)
@@ -1348,6 +1385,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				props.on_rename(s.id, v)
 			end
 		end
+		-- Its title: a line's own in the compact rows, the card's headline
+		-- in the regular ones (the shared row's, so every list of sessions
+		-- reads alike).
+		local headline = SessionRow.title(cur, strong, function(): boolean
+			return compact:get()
+		end)
 		local title: Node = ui.show(
 			editing,
 			ui.input(EditorMenu.on({
@@ -1398,12 +1441,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					ui.after(16, take)
 				end,
 			})),
-			label(function(): string
-				return cur().title
-			end, strong, nil)
+			headline
 		)
-		-- Its project's tile beside its title, while its list isn't grouped by
-		-- project (made again only for another project).
+		-- Its project's tile, while its list isn't grouped by project (made
+		-- again only for another project).
 		local function tiled(): string?
 			if not details.project_icon:get() or SessionRow.groups_by(by_here:get(), "project") then
 				return nil
@@ -1411,28 +1452,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local p = project_of(s.id)
 			return if p then p.id else nil
 		end
-		title = ui.row {
-			grow = 1,
-			min_w = 0,
-			gap = "$zeron.space.tight",
-			items = "center",
-			ui.show(function(): boolean
-				return tiled() ~= nil
-			end, function(): Node
-				return ui.presence(tiled, function(_: string): Node
-					local p = project_of(s.id)
-					if not p then
-						return ui.div {}
-					end
-					if p.icon then
-						return Tile { inside = Icon { name = p.icon, size = 10 }, size = 16 }
-					end
-					local hue, src, emoji = look(p)
-					return Tile { label = p.name, hue = hue, src = src, emoji = emoji, size = 16, project = p.id }
-				end, { shrink = 0, y = OPTICAL })
-			end),
-			title,
-		}
+		local project_tile = ui.show(function(): boolean
+			return tiled() ~= nil
+		end, function(): Node
+			return ui.presence(tiled, function(_: string): Node
+				local p = project_of(s.id)
+				if not p then
+					return ui.div {}
+				end
+				if p.icon then
+					return Tile { inside = Icon { name = p.icon, size = 10 }, size = 16 }
+				end
+				local hue, src, emoji = look(p)
+				return Tile { label = p.name, hue = hue, src = src, emoji = emoji, size = 16, project = p.id }
+			end, { shrink = 0, y = OPTICAL })
+		end)
 		-- `.session-title`: the row's title, what plugins place beside (a
 		-- badge after it stays in the row, outside the title's fade).
 		title = ui.row {
@@ -1442,6 +1476,42 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			items = "center",
 			title,
 		}
+		-- Its corner: its state (or time) at rest; under the pointer,
+		-- archive (on the shelf, unarchive); ⌘ held alone, its jump's keys.
+		-- (The card keeps its corner on the first line, the compact rows at
+		-- the title's: each has one, never two.)
+		local function session_corner(): Node
+			return SessionRow.Corner {
+				cur = cur,
+				hovered = hovered,
+				jump = jump,
+				-- (The card's corner names the state beside its glyph, as
+				-- T3Code's cards do — "✓ Done". The compact rows' corner keeps
+				-- the glyph alone.)
+				word = function(): boolean
+					return not compact:get()
+				end,
+				action = ui.show(
+					function(): boolean
+						return on_shelf:get()
+					end,
+					function(): Node
+						return corner("ds.sidebar.unarchive", "inbox", function()
+							if props.on_unarchive then
+								props.on_unarchive(s.id)
+							end
+						end)
+					end,
+					function(): Node
+						return corner("ds.sidebar.archive", "archive-minimalistic", function()
+							if props.on_archive then
+								props.on_archive(s.id)
+							end
+						end)
+					end
+				),
+			}
+		end
 		local body = row {
 			class = "session-row",
 			provide = { session = s.id },
@@ -1475,51 +1545,52 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return gutter(place.tree :: Tree)
 				end
 				else nil,
-			-- (Its slot holds its harness; hidden, the slot closes.)
+			-- (Its slot holds its harness in the compact rows; the cards
+			-- keep the mark at their own corner instead.)
 			leads = function(): boolean
-				return details.harness:get()
+				return compact:get() and details.harness:get()
 			end,
 			wide = in_flyout,
 			hovered = hovered,
 			lead = if in_flyout then agent(s, strong, cur) else session_glyph(s, strong, cur),
-			words = ui.column {
-				w_full = true,
-				gap = "$zeron.space.hair",
-				line(
-					title,
-					if s.pr then ui.show(details.pr, pr_badge(s.pr)) else nil,
+			words = SessionRow.Card {
+				title = title,
+				-- (Its project's tile: the card's first line's, or the
+				-- compact rows' beside its title.)
+				tile = function(): Node
+					return project_tile
+				end,
+				where = card_where,
+				under = card_under,
+				branch = function(): boolean
+					return card_branch() ~= ""
+				end,
+				corner = session_corner,
+				-- (The agent's mark, at the card's last corner; the small
+				-- card's at its title's end. The card's is always seen, as
+				-- T3Code's is.)
+				mark = function(): Node
+					return agent(s, function(): boolean
+						return true
+					end, cur)
+				end,
+				mark_shown = function(): boolean
+					return details.harness:get()
+				end,
+				extra = {
+					if s.pr then ui.show(details.pr, pr_badge(s.pr)) else ui.div { shrink = 0 },
 					subagents_pill(function(): number
 						return cur().subagents or 0
 					end),
-					-- Its state (or time) at rest; under the pointer, archive (on
-					-- the shelf, unarchive); ⌘ held alone, its jump's keys.
-					SessionRow.Corner {
-						cur = cur,
-						hovered = hovered,
-						jump = jump,
-						action = ui.show(
-							function(): boolean
-								return on_shelf:get()
-							end,
-							function(): Node
-								return corner("ds.sidebar.unarchive", "inbox", function()
-									if props.on_unarchive then
-										props.on_unarchive(s.id)
-									end
-								end)
-							end,
-							function(): Node
-								return corner("ds.sidebar.archive", "archive-minimalistic", function()
-									if props.on_archive then
-										props.on_archive(s.id)
-									end
-								end)
-							end
-						),
-					}
-				),
-				-- Pulled up under the title: the line's own inset is the row's.
-				ui.div { mt = ui.raw(-8, "up a row's inset, under the title"), second },
+				},
+				-- (The full card for every session but the archived ones,
+				-- which keep the small card.)
+				card = function(): boolean
+					return not archived(s)
+				end,
+				compact = function(): boolean
+					return compact:get()
+				end,
 			},
 			-- (Some picked out: they're what's selected, the one open quieter.)
 			selected = function(): boolean
@@ -2568,6 +2639,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- to nothing as the list takes its new shape at once. (`slid` tells the
 	-- rows a slide began.)
 	local slides: { [string]: Anim } = {}
+	-- The row a drop has just planted, by key, while it slides to its place:
+	-- it stays whole as it goes (one making way recedes; this one is landing).
+	local landed: string? = nil
 	local slid = ui.use_state(0)
 	local function set_over(o: Over?)
 		local cur = over:peek()
@@ -2626,6 +2700,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				return
 			end
 			starting = nil
+			-- (The row a drop landed is whole till another drag begins.)
+			landed = nil
 			gaps = {}
 			leaving = still(0)
 			drag_zone = {
@@ -4316,10 +4392,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 					local o = if now then row_ink(now, t) else 1
 					-- A row making way (gliding down as another goes first)
 					-- recedes as it passes, the rising one staying whole, so
-					-- the two never read as one jumble of words.
+					-- the two never read as one jumble of words. (The row a
+					-- drop planted is landing, not making way: whole too.)
 					slid:get()
 					local a = slides[key]
-					if a and a.css and a.from < -SLOT / 2 then
+					if a and a.css and a.from < -SLOT / 2 and key ~= landed then
 						local p = 1 - value(a, t) / a.from
 						o *= 1 - 0.65 * math.sin(math.pi * math.clamp(p, 0, 1))
 					end
@@ -4455,6 +4532,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 				if o then
 					place(payload.session, if o.list == "regular" then nil else o.list, o.index)
 				end
+				landed = `s:{payload.session}`
 				slide_from(before)
 			end,
 		}

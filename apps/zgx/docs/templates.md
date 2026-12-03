@@ -4,12 +4,13 @@ A template is a whole interface for Zeron, like a WordPress theme. It's a folder
 
 ## Zeron's templates
 
-Two come with Zeron, listed first on the Templates page, by Zeron:
+Three come with Zeron, listed first on the Templates page, by Zeron:
 
-- **Zeron v3** (id `zeron`), the default. The chat and its panel are rounded cards set into the window under the title bar, and chats can sit side by side: drag one from the sidebar (or a pane's head) to a chat's edge, up to 6 (`screens/shell/split.luau`).
-- **Zeron v2** (id `zeron-v2`), the single-page layout from before Zeron v3: one chat at a time, no cards. It's a template like yours, laying 8 files over the default (`ui/templates/zeron-v2/` in Zeron's source). Zeron installs it and updates it with each version, and it can't be deleted.
+- **Zeron v4** (id `zeron`), the default. The chat and its panel are rounded cards set into the window under the title bar, chats can sit side by side (drag one from the sidebar, or a pane's head, to a chat's edge, up to 6: `screens/shell/split.luau`), and the sessions stand in one flat list of cards (no project tree: each card carries its own project), as in the panel's own lists. A card reads as T3Code's does: the project's tile and name above the title, its state (or how long ago it moved) beside them, the branch and the agent's mark under it, and a title too long for the card cut to "…". Every session wears the full card but the archived ones, which keep the small one: the project above the title, nothing under it. The tree is there to be asked for, in Organize.
+- **Zeron v3** (id `zeron-v3`), the interface from before Zeron v4: every session a line, with a second line under it (where it runs, and on what). It's a template like yours, laying 3 files over the default (`ui/templates/zeron-v3/` in Zeron's source). Zeron installs it and updates it with each version, and it can't be deleted.
+- **Zeron v2** (id `zeron-v2`), the single-page layout from before Zeron v3: one chat at a time, no cards. It lays 8 files over the default (`ui/templates/zeron-v2/` in Zeron's source), and Zeron installs it and updates it with each version, and it can't be deleted.
 
-To make one from either, `create_template` with `from` set to its id.
+To make one from any of them, `create_template` with `from` set to its id.
 
 ## How it runs
 
@@ -17,7 +18,7 @@ To make one from either, `create_template` with `from` set to its id.
 - Saving a file rewrites only what changed, and the window reloads **in place**. State is kept wherever both versions have the module.
 - **Fallback, per file:** a file that fails (to load, to build, or later) is replaced by Zeron's own copy of that file alone. You get one notice, and `template_status` names it with its error. Save it again to retry.
 - **Fallback, whole:** if your `app.luau` fails, the whole window goes back to Zeron's own and the template shows as broken.
-- **The way back from any template:** View → Use Zeron v3 (in the menu bar, or the bar Zeron draws at the window's top on Linux and Windows), Revert on a preview's toast, holding ⌥ as Zeron opens, or launching it with `--zeron-template`. Each starts **safe mode**: Zeron's own interface runs whatever `.active` says, the terminals templates opened are closed, and it stays so across launches until the person picks a template on Zeron's Templates page. A template that crashes Zeron at launch twice in a row starts it too.
+- **The way back from any template:** View → Use Zeron v4 (in the menu bar, or the bar Zeron draws at the window's top on Linux and Windows), Revert on a preview's toast, holding ⌥ as Zeron opens, or launching it with `--zeron-template`. Each starts **safe mode**: Zeron's own interface runs whatever `.active` says, the terminals templates opened are closed, and it stays so across launches until the person picks a template on Zeron's Templates page. A template that crashes Zeron at launch twice in a row starts it too.
 
 ## Preview until the person keeps it
 

@@ -1,4 +1,4 @@
-//! Zeron v3's split chats (ui/screens/shell/split.luau, page.luau), and
+//! Zeron v4's split chats (ui/screens/shell/split.luau, page.luau), and
 //! Zeron v2, the single-page layout, as the window runs them: mounted
 //! headless on the shell's fixture (ui/shell_fixture.luau).
 //!
@@ -7,7 +7,7 @@
 //! reload and a launch; and resizing the window moves the panes without
 //! running any more script than one chat does. Zeron v2 (installed as
 //! `live` installs it, composed into `.live` as a switch composes it) has
-//! none of that: one page, no cards; and switching back gives v3 again.
+//! none of that: one page, no cards; and switching back gives v4 again.
 //!
 //! (The Lua test kit can't reload or relaunch; the host can.)
 
@@ -512,20 +512,23 @@ fn zeron_v2_is_installed_as_zeron_s_and_runs_one_page() {
     // Installed beside the default, listed second, built in, trusted.
     let listed = live::installed(&t);
     let ids: Vec<&str> = listed.iter().map(|i| i.id.as_str()).collect();
-    assert_eq!(&ids[..2], [live::BUILTIN, "zeron-v2"]);
-    assert_eq!((listed[0].name.as_str(), listed[1].name.as_str()), ("Zeron v3", "Zeron v2"));
-    assert_eq!(listed[1].description, "The single-page layout from before Zeron v3.");
-    assert!(listed[1].official.is_some() && !listed[1].out_of_date);
+    assert_eq!(&ids[..3], [live::BUILTIN, "zeron-v3", "zeron-v2"]);
+    assert_eq!(
+        (listed[0].name.as_str(), listed[1].name.as_str(), listed[2].name.as_str()),
+        ("Zeron v4", "Zeron v3", "Zeron v2")
+    );
+    assert_eq!(listed[2].description, "The single-page layout from before Zeron v3.");
+    assert!(listed[2].official.is_some() && !listed[2].out_of_date);
     assert!(preview::trusted_at(&t, "zeron-v2", &root.join("approvals.json")), "no consent asked of Zeron's own");
     assert!(official::verified(&t.join("zeron-v2")).is_some());
 
-    // v3, the default: the page a card under the top bar.
+    // v4, the default: the page a card under the top bar.
     let live_dir = compose(&t, live::BUILTIN);
     let storage = root.join("state");
     let mut app = mount_at(&live_dir.join("shell_fixture.luau"), &storage);
     open(&mut app, "Fix the build");
-    let v3 = app.bounds("shell-page");
-    assert!(near(v3.y, 42.), "v3's page is a card under the top bar: {v3:?}");
+    let v4 = app.bounds("shell-page");
+    assert!(near(v4.y, 42.), "v4's page is a card under the top bar: {v4:?}");
 
     // Switched to v2, as a switch does: `.live` composed again, the window
     // reloaded in place. One page, to the window's edges: no card, and a
@@ -534,14 +537,14 @@ fn zeron_v2_is_installed_as_zeron_s_and_runs_one_page() {
     app.host.reload().expect("v2 didn't load");
     app.frames(30);
     let v2 = app.bounds("shell-page");
-    assert!(near(v2.y, 0.) && v2.width > v3.width, "v2's page fills its room: {v2:?} (v3's {v3:?})");
+    assert!(near(v2.y, 0.) && v2.width > v4.width, "v2's page fills its room: {v2:?} (v4's {v4:?})");
     split_right(&mut app, "Tidy the tests");
     assert_eq!(panes(&mut app), 0, "v2 has no split chats");
     assert!(app.error().is_none(), "{:?}", app.error());
 
-    // And back to v3.
+    // And back to v4.
     compose(&t, live::BUILTIN);
-    app.host.reload().expect("v3 didn't load again");
+    app.host.reload().expect("v4 didn't load again");
     app.frames(30);
     open(&mut app, "Fix the build");
     assert!(near(app.bounds("shell-page").y, 42.));
