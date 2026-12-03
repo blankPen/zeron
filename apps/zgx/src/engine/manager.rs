@@ -403,12 +403,15 @@ fn spawn(config: &Config, bin: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Whether the engine has to start again to follow its session: signed in
-/// while its workspace is still the local one it opened signed out, unless
+/// Whether the engine has to start again to follow its pairing: in a group
+/// while its workspace is still the local one it opened unpaired, unless
 /// this device keeps its chats local; or
 /// synced while it now keeps them local.
-pub fn needs_restart(scope: Option<&str>, signed_in: bool, keep_local: bool) -> bool {
-    signed_in
+///
+/// A device with only its own identity (not yet paired) has no group to
+/// sync with: it stays on the local workspace, and is never restarted for it.
+pub fn needs_restart(scope: Option<&str>, paired: bool, keep_local: bool) -> bool {
+    paired
         && match scope {
             Some("local") => !keep_local,
             Some("synced") => keep_local,
@@ -431,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_in_session_on_a_local_workspace_restarts() {
+    fn a_paired_device_on_a_local_workspace_restarts() {
         assert!(needs_restart(Some("local"), true, false));
         assert!(!needs_restart(Some("local"), false, false));
         assert!(!needs_restart(Some("synced"), true, false));
@@ -440,12 +443,22 @@ mod tests {
     }
 
     #[test]
-    fn keeping_chats_local_holds_a_signed_in_engine_local() {
-        // Signed in and kept local: the local workspace stays.
+    fn an_unpaired_device_stays_on_the_local_workspace() {
+        // Only its own identity: there is no group to sync with, so the
+        // engine must not be asked to start again for one (it would come
+        // back local, and the app would ask again, forever).
+        assert!(!needs_restart(Some("local"), false, false));
+        assert!(!needs_restart(Some("synced"), false, false));
+        assert!(!needs_restart(None, false, false));
+    }
+
+    #[test]
+    fn keeping_chats_local_holds_a_paired_engine_local() {
+        // Paired and kept local: the local workspace stays.
         assert!(!needs_restart(Some("local"), true, true));
         // Kept local after it synced: back to the local workspace.
         assert!(needs_restart(Some("synced"), true, true));
-        // Signed out, it changes nothing.
+        // Unpaired, it changes nothing.
         assert!(!needs_restart(Some("local"), false, true));
         assert!(!needs_restart(Some("development"), true, true));
         assert!(!needs_restart(None, true, true));

@@ -572,6 +572,9 @@ impl Auth {
             crate::errors::set_bearer(None);
         }
         let now_signed_in = matches!(session, Session::SignedIn { .. });
+        // A group is what the engine syncs through: a device that only has
+        // its own identity (not yet paired) stays on the local workspace.
+        let now_paired = matches!(session, Session::SignedIn { org: Some(_), .. });
         *self.session.borrow_mut() = session;
         // Signed in: what waited for it asks again (`after_setup`).
         if now_signed_in {
@@ -586,7 +589,7 @@ impl Auth {
             eprintln!("zeron-zgx: account: the session ended");
             self.failure.set(Some("expired"));
         }
-        engine::get().session(now_signed_in);
+        engine::get().session(now_paired);
         if changed {
             crate::errors::record_breadcrumb("auth", if now_signed_in { "signed_in" } else { "signed_out" });
             self.publish();
