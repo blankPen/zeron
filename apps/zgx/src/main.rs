@@ -119,6 +119,10 @@ mod chip_copy_tests;
 #[cfg(test)]
 mod composer_atoms_tests;
 #[cfg(test)]
+mod new_chat_pictures_tests;
+#[cfg(test)]
+mod pasted_files_tests;
+#[cfg(test)]
 mod drop_tests;
 #[cfg(test)]
 mod picker_settle_tests;

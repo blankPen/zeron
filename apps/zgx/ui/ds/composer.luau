@@ -221,8 +221,12 @@ export type Props = {
 	-- Text pasted in: true takes it (the caller made a chip of it).
 	on_paste_text: ((text: string) -> boolean)?,
 	-- A paste with no text (a picture on the clipboard): the caller's to
-	-- read, true taking it. Files copied in a file manager go to `on_files`.
+	-- read, true taking it. Files copied in a file manager go to
+	-- `on_paste_files` (the caller's to copy them into a folder of its own
+	-- first, so they're still there when the message goes), or to
+	-- `on_files` where the caller has none.
 	on_paste_image: (() -> boolean)?,
+	on_paste_files: ((files: { any }) -> ())?,
 	-- Files dropped on the pill.
 	on_files: ((files: { any }) -> ())?,
 	-- Files are being dragged over it (the caller's, for a state of its
@@ -2156,9 +2160,19 @@ return ui.component(function(props: Props): Node
 				on_key_up = if spoken then spoken.on_key_up else nil,
 				on_paste = function(e)
 					-- (Files first: a copied file puts its name in `text` too.)
-					if e.files and #e.files > 0 and props.on_files then
-						props.on_files(e.files)
-						return true
+					if e.files and #e.files > 0 then
+						-- (Copied into a folder of the caller's own first, where
+						-- it has one: the clipboard's files are the copying
+						-- tool's own, and it takes them away with its next
+						-- copy.)
+						if props.on_paste_files then
+							props.on_paste_files(e.files)
+							return true
+						end
+						if props.on_files then
+							props.on_files(e.files)
+							return true
+						end
 					end
 					if e.text and props.on_paste_text then
 						return props.on_paste_text(e.text)
@@ -2254,7 +2268,7 @@ return ui.component(function(props: Props): Node
 					end
 					return false
 				end,
-			}, { takes_paste = props.on_paste_image ~= nil or props.on_files ~= nil })),
+			}, { takes_paste = props.on_paste_image ~= nil or props.on_paste_files ~= nil or props.on_files ~= nil })),
 		},
 		-- The controls, on the pill's foot.
 		ui.div {
