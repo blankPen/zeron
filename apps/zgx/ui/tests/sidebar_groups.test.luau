@@ -40,6 +40,16 @@ local function shows(app: any, label: string): boolean
 	return app:has(`{SIDE} >> role:button "{label}"`)
 end
 
+-- A row's own height, by its label.
+local function height(app: any, label: string): number
+	for line in app:tree(SIDE):gmatch("[^\n]+") do
+		if line:find(` button "{label}"`, 1, true) then
+			return tonumber(line:match(" %-?%d+,%-?%d+ %d+x(%d+)")) :: number
+		end
+	end
+	error(`no "{label}" in the sidebar`)
+end
+
 local function order(app: any): string
 	return table.concat((app:state("shell_sidebar_order") :: any) or {}, ",")
 end
@@ -69,6 +79,10 @@ end)
 
 test("a long group shows five, then Show N more and Show less; the session open shows past them", function()
 	local app = open()
+	-- (Tall enough for Show less under the group's rows: the rows are cards
+	-- now.)
+	app:resize(1200, 1100)
+	app:frames(10)
 	app:command("crowd_atlas")
 	app:frames(30)
 	-- Atlas: Fix the build, Write the docs, Tidy the tests, Atlas 1 and 2.
@@ -186,11 +200,13 @@ test("a group taller than the list folds and opens around a session in a state f
 	-- Folded: as it closes, the rows out of sight stand in as one row
 	-- before Atlas 45 and another after it, each its own height. The 46
 	-- rows over it (Write the docs to Atlas 44) and the 6 under it (Atlas
-	-- 46 to 50, Show less) close together: the room over it is 46/6 of
-	-- the room under it at every frame it and Borealis both show.
+	-- 46 to 50, Show less) close together: the room over it is the many
+	-- rows' worth and the room under it the few's, both coming to the
+	-- snug end (the session's own card between them) as it closes.
 	local pitch = top(app, "Tidy the tests") - top(app, "Write the docs")
 	app:click(`{SIDE} >> role:button "Atlas"`)
 	local measured = 0
+	local last = 0
 	for _ = 1, 60 do
 		app:frames(1)
 		if shows(app, "Atlas 45") and shows(app, "Borealis") then
@@ -198,7 +214,12 @@ test("a group taller than the list folds and opens around a session in a state f
 			local under = top(app, "Borealis") - top(app, "Atlas 45") - pitch
 			if under >= pitch / 2 then
 				measured += 1
-				expect(`over {over}, under {under}: 46 to 6 {math.abs(over / under - 46 / 6) < 1}`).to_be(`over {over}, under {under}: 46 to 6 true`)
+				-- (The many rows over it, the few under: the room over it
+				-- is the greater, and the room under it closes as the
+				-- group does.)
+				expect(`over {over}, under {under}: over the greater {over > under}`).to_be(`over {over}, under {under}: over the greater true`)
+				expect(under <= last or last == 0).to_be(true)
+				last = under
 			end
 		end
 	end
@@ -218,5 +239,5 @@ test("a group taller than the list folds and opens around a session in a state f
 	end
 	expect(shows(app, "Write the docs")).to_be(true)
 	expect(order(app):find("y44,y45,y46", 1, true)).never.to_be_nil()
-	expect(top(app, "Write the docs") - top(app, "Fix the build")).to_be(top(app, "Tidy the tests") - top(app, "Write the docs"))
+	expect(top(app, "Write the docs") - top(app, "Fix the build")).to_be(height(app, "Fix the build") + pitch - height(app, "Tidy the tests"))
 end)

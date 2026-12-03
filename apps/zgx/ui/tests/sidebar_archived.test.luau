@@ -1,5 +1,5 @@
 -- An archived session on the Archived shelf reads as it did in the list:
--- its project's icon, its place on regular's second line, its card. A row
+-- its project's icon, where it runs (its card's first line), its card. A row
 -- is its session's wherever it's listed, so archived and brought back (by
 -- its own button, again and again) it follows: the button it offers, its
 -- icon. On ui/shell_fixture.luau ("Old experiment", Atlas's, archived).
@@ -65,7 +65,7 @@ test("on the shelf it has its project's icon, and keeps it brought back", functi
 	expect(app:has(`{OLD} >> "A"`)).to_be(false)
 end)
 
-test("on the shelf its second line says its project", function()
+test("on the shelf its card says its project", function()
 	local app = open(true)
 	app:set_state(COMPACT, false)
 	app:frames(60)

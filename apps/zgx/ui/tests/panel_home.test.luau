@@ -388,19 +388,25 @@ test("hundreds of lanes: the first five and those needing you, then Show N more;
 	expect(app:has('#panel-home-side-list-pager >> "Show 296 more"')).to_be(true)
 	-- (Finished and unseen, they'd all show as those needing you do: seen,
 	-- their first five. How many show is how tall the list stands: this far
-	-- down the window, only those in view are built.)
-	local function subagents_shown(): number
+	-- down the window, only those in view are built. Their rows are cards,
+	-- every lane the full one (its three lines): the small one is the
+	-- sidebar's archived rows', which these lists don't show. Each with the
+	-- list's gap under it.)
+	local function subagents_h(): number
 		local h = app:tree("#panel-home-subagent-list"):match("^%s*@%d+[^\n]- [%-%d.]+,[%-%d.]+ [%d.]+x([%d.]+)")
-		return (tonumber(h) :: number) / 32
+		return tonumber(h) :: number
 	end
-	expect(subagents_shown() > 5).to_be(true)
+	local FULL = 89
+	expect(subagents_h()).to_be(202 * FULL)
 	local seen = {}
 	for i = 2, 202 do
 		seen[`chat-1--sub--{i}`] = os.time()
 	end
 	app:set_state("screens/panel/lanes_seen.luau::panel_lanes_seen", seen)
 	app:frames(30)
-	expect(subagents_shown()).to_be(5)
+	-- (Seen, their first five: one still at work, the rest idle, all of them
+	-- full cards.)
+	expect(subagents_h()).to_be(5 * FULL)
 	expect(app:has('#panel-home-subagent-list-pager >> "Show 197 more"')).to_be(true)
 	-- Shown whole: every row of the group, the list as tall as they are,
 	-- and the home is what scrolls to reach the last of them (no list
@@ -420,13 +426,18 @@ test("hundreds of lanes: the first five and those needing you, then Show N more;
 	app:frames(30)
 	expect(moving > from and moving < pager_y()).to_be(true)
 	expect(app:has('#panel-home-side-list-pager >> "Show less"')).to_be(true)
-	-- (What the home's view holds, in rows of 32, and the two the list
-	-- builds beyond each edge.)
+	-- (What the home's view holds, in rows of the full card (87, and the
+	-- list's gap under it: 89) — a row at either edge may be there in part,
+	-- the list's rows and the home's scroll out of step — and the two the
+	-- list builds beyond each edge.)
 	local view = app:tree("#panel-empty"):match("^%s*@%d+[^\n]- [%-%d.]+,[%-%d.]+ [%d.]+x([%d.]+)")
-	local fits = math.ceil((tonumber(view) :: number) / 32) + 4
+	local fits = math.ceil(((tonumber(view) :: number) - 1) / 89) + 1 + 4
 	expect(built(app, 'button "Open side chat ') <= fits).to_be(true)
 	-- Folded and opened again where it stands: the rows it shows are
 	-- built, as the fold eases open (no scroll needed to bring them).
+	-- (Back to the top: the part's own header is up there.)
+	app:scroll("#panel-empty", -1200)
+	app:frames(5)
 	app:click("#panel-home-side-head")
 	app:frames(30)
 	app:click("#panel-home-side-head")
@@ -435,7 +446,7 @@ test("hundreds of lanes: the first five and those needing you, then Show N more;
 	expect(shown > 0 and shown <= fits).to_be(true)
 	-- (Down the home to its end, where the last rows stand.)
 	local most = 0
-	for _ = 1, 40 do
+	for _ = 1, 60 do
 		app:scroll("#panel-empty", 600)
 		app:frames(2)
 		most = math.max(most, built(app, 'button "Open side chat '))
@@ -449,7 +460,7 @@ test("hundreds of lanes: the first five and those needing you, then Show N more;
 	-- Back home, Show less (under the last row, at the home's end): the
 	-- first few again.
 	back_home(app)
-	for _ = 1, 40 do
+	for _ = 1, 60 do
 		app:scroll("#panel-empty", 600)
 		app:frames(2)
 	end
@@ -478,6 +489,9 @@ test("Show N more and Show less ease the list, what's under it going with it, ov
 	local function under_y(): number
 		return y_of("#panel-home-subagents-head")
 	end
+	-- (The pager is below the page's fold: scroll to it.)
+	app:scroll("#panel-empty", 300)
+	app:frames(10)
 	-- Opening: the pager and the next part travel together, a step at a time.
 	local from = pager_y()
 	local apart = under_y() - from
@@ -490,7 +504,7 @@ test("Show N more and Show less ease the list, what's under it going with it, ov
 	expect(under_y() - pager_y()).to_be(apart)
 	-- Closing, from the home's end: the pager stays where the end stands, and
 	-- the rows it closes over are there as they go by, none of them late.
-	for _ = 1, 40 do
+	for _ = 1, 60 do
 		app:scroll("#panel-empty", 600)
 		app:frames(2)
 	end
@@ -521,11 +535,16 @@ test("with motion reduced, Show N more and Show less land at once, no row put aw
 	local function under_y(): number
 		return tonumber(app:tree("#panel-home-subagents-head"):match(",([%-%d.]+) [%d.]+x")) :: number
 	end
-	expect(list_h()).to_be(192)
+	-- (Its six rows, as they stand: the lanes are cards now.)
+	local rows_h = list_h()
+	expect(rows_h > 0).to_be(true)
+	-- (The pager is below the page's fold: scroll to it.)
+	app:scroll("#panel-empty", 300)
+	app:frames(10)
 	app:click("#panel-home-side-list-pager")
 	app:frames(2)
 	local y = under_y()
-	expect(list_h() > 192).to_be(true)
+	expect(list_h() > rows_h).to_be(true)
 	app:frames(30)
 	expect(under_y()).to_be(y)
 	app:scroll("#panel-empty", y - 300)
@@ -533,7 +552,7 @@ test("with motion reduced, Show N more and Show less land at once, no row put aw
 	app:click("#panel-home-side-list-pager")
 	app:frames(2)
 	-- (As tall as its six rows: none it put away still drawn under them.)
-	expect(list_h()).to_be(192)
+	expect(list_h()).to_be(rows_h)
 end)
 
 test("a part folded stays folded for its session, across sessions and a reload; another's is its own", function()
@@ -582,9 +601,18 @@ end
 
 test("the home stands a little over the panel's middle as its parts open, close and grow", function()
 	local app = home()
-	-- (The lift: the composer's, here with no strip over the page.)
+	-- (Its lanes are cards now: the block is taller than the page, and
+	-- stands at the page's top.)
 	local py, ph = span_of(app, "#panel-empty")
 	local by, bh = span_of(app, "#panel-home-block")
+	expect(bh >= ph).to_be(true)
+	expect(by).to_be(py)
+	-- (Compact, it fits: it stands a little over the middle, with the
+	-- composer's lift under it.)
+	app:set_state("sidebar.view", { compact = true })
+	app:frames(40)
+	py, ph = span_of(app, "#panel-empty")
+	by, bh = span_of(app, "#panel-home-block")
 	local lift = (py + ph - by - bh) - (by - py)
 	expect(lift > 40).to_be(true)
 	app:click("#panel-home-subagents-head")
@@ -596,15 +624,15 @@ test("the home stands a little over the panel's middle as its parts open, close 
 	expect(centred(app, lift)).to_be(true)
 end)
 
--- Where a node's left edge is in the window.
-local function left_of(app: any, target: string): number?
+-- How many images a node's row holds (the agent's mark among them).
+local function imgs(app: any, target: string): number
+	local n = 0
 	for line in app:tree(target):gmatch("[^\n]+") do
-		local x = line:match(" (%-?%d+),%-?%d+ %d+x%d+")
-		if x then
-			return tonumber(x)
+		if line:find(" img ", 1, true) then
+			n += 1
 		end
 	end
-	return nil
+	return n
 end
 
 test("side chats and subagents are the sidebar's rows: its header, its pager, its view's Harness", function()
@@ -613,16 +641,22 @@ test("side chats and subagents are the sidebar's rows: its header, its pager, it
 	-- session's row with its title, off the group's trunk.
 	expect(app:has("#panel-home-side-head")).to_be(true)
 	expect(app:has("#panel-home-side-list >> .panel-home-lane >> .session-title")).to_be(true)
-	local with_mark = left_of(app, '#panel-home-side-list >> "Why does the sync test flake?"') :: number
-	-- The sidebar's view without the harness's mark: the title moves in to
-	-- where the mark stood.
-	app:set_state("sidebar.view", { details = { harness = false } })
+	-- The sidebar's view with the harness's mark: the card's last corner
+	-- keeps it.
+	local row = '#panel-home-side-list >> role:button "Open side chat Why does the sync test flake?"'
+	local with_mark = imgs(app, row)
+	-- Without it: the corner keeps none (the mark's at the card's own
+	-- corner, not before its title).
+	local view = app:state("sidebar.view") :: any
+	local off = table.clone(view)
+	off.details = table.clone(view.details)
+	off.details.harness = false
+	app:set_state("sidebar.view", off)
 	app:frames(30)
-	local without = left_of(app, '#panel-home-side-list >> "Why does the sync test flake?"') :: number
-	expect(without < with_mark).to_be(true)
-	app:set_state("sidebar.view", { details = { harness = true } })
+	expect(imgs(app, row)).to_be(with_mark - 1)
+	app:set_state("sidebar.view", view)
 	app:frames(30)
-	expect(left_of(app, '#panel-home-side-list >> "Why does the sync test flake?"')).to_be(with_mark)
+	expect(imgs(app, row)).to_be(with_mark)
 end)
 
 -- What a lane's row says, its corner included ("Completed", a time).
@@ -730,16 +764,25 @@ local function row_h(app: any, scope: string, label: string): number?
 	return nil
 end
 
-test("side chats follow the sidebar's density: compact rows as the sidebar's, regular with their second line", function()
+test("side chats follow the sidebar's density: compact rows as the sidebar's, regular with their card", function()
 	-- The sidebar's own rows, compact and regular (the shell's fixture).
 	local shell = mount("shell_fixture.luau")
 	shell:resize(1200, 800)
 	shell:frames(30)
+	-- (Compact, as it stands here: the density is the sidebar's own.)
+	shell:set_state("screens/shell/sidebar.luau::shell_sidebar_compact", true)
+	shell:frames(40)
 	local sidebar_compact = row_h(shell, "#shell-sidebar", "Fix the build") :: number
 	shell:set_state("screens/shell/sidebar.luau::shell_sidebar_compact", false)
 	shell:frames(40)
+	-- The full card (the session is at work): where it runs above its
+	-- title, its branch and agent under it.
 	local sidebar_regular = row_h(shell, "#shell-sidebar", "Fix the build") :: number
+	-- (An idle one the full card too, as T3Code's cards: only the archived
+	-- rows keep the small one, its title and nothing under it.)
+	local sidebar_idle = row_h(shell, "#shell-sidebar", "Tidy the tests") :: number
 	expect(sidebar_regular > sidebar_compact).to_be(true)
+	expect(sidebar_idle).to_be(sidebar_regular)
 
 	-- The panel's side chats, as the sidebar's view says (its value as the
 	-- shell publishes it), switched live.
@@ -749,14 +792,16 @@ test("side chats follow the sidebar's density: compact rows as the sidebar's, re
 	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_compact)
 	app:set_state("sidebar.view", { compact = false, organize = "project" })
 	app:frames(40)
-	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_regular)
-	-- Its second line: where it runs, as the sidebar's says (by project: its
-	-- device).
+	-- (The side chat the full card too, as the sidebar's own idle one.)
+	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_idle)
+	-- Its card's first line: where it runs, as the sidebar's says (by
+	-- project: its device).
 	expect(app:tree('role:button "Open side chat Draft the release notes"')).to_contain("work-laptop")
-	-- Location hidden: nothing for a second line, one line again.
+	-- Location hidden: nothing for its card's first line; the card keeps
+	-- its height, as the sidebar's.
 	app:set_state("sidebar.view", { compact = false, organize = "project", details = { location = false } })
 	app:frames(40)
-	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_compact)
+	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_idle)
 	-- Back to compact, live.
 	app:set_state("sidebar.view", { compact = true, organize = "project" })
 	app:frames(40)
@@ -837,6 +882,10 @@ test("Ports fold, and show their first five then Show N more", function()
 	app:click("#panel-home-port-list-pager")
 	app:frames(30)
 	expect(app:has('role:button "Open port-8 preview"')).to_be(true)
+	-- (Its head above them: back up to it, the rows cards now, the home
+	-- taller than the page.)
+	app:scroll("#panel-empty", -400)
+	app:frames(10)
 	app:click("#panel-home-ports-head")
 	app:frames(30)
 	expect(app:has('role:button "Open web preview"')).to_be(false)
