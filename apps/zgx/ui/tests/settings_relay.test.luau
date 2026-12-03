@@ -17,6 +17,9 @@ local function open(): any
 	app:frames(20)
 	app:click(`{NAV} >> role:tab "Devices"`)
 	app:frames(30)
+	-- (The relay's section is at the page's foot: scrolled to first.)
+	app:scroll(PAGE, 300)
+	app:frames(10)
 	return app
 end
 

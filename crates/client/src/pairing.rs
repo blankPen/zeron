@@ -334,6 +334,15 @@ impl PairingCode {
             .join("-")
     }
 
+    /// The code as a picture to scan: an SVG document.
+    ///
+    /// A pairing code is far too long to read out or type, so it is shown as
+    /// a picture too — the other device's camera reads it, and the words are
+    /// still there to copy and paste.
+    pub fn qr_svg(&self) -> String {
+        qr_svg(&self.encode())
+    }
+
     /// Parse a typed code (dashes, spaces, and case are ignored).
     pub fn decode(text: &str) -> Result<Self> {
         let wire = base32_decode(text)?;
@@ -845,16 +854,18 @@ pub async fn pending(relay_url: &str, device: &DeviceIdentity) -> Result<Vec<Pen
     .await
 }
 
-/// Approve a claim; `group_id` is the caller's group, or a fresh id.
+/// Approve a claim; `group_id` is the caller's group, or a fresh id, and
+/// `name` is the name this device goes by (the relay keeps it for the group).
 pub async fn approve(
     relay_url: &str,
     device: &DeviceIdentity,
     claim_id: &str,
     group_id: &str,
+    name: Option<&str>,
 ) -> Result<Approval> {
     let url = relay_endpoint(relay_url, "pair/approve");
     let token = device.relay_jwt(RELAY_AUDIENCE, relay_now());
-    let body = serde_json::json!({ "claim_id": claim_id, "group_id": group_id });
+    let body = serde_json::json!({ "claim_id": claim_id, "group_id": group_id, "name": name });
     run_pairing(async move {
         let response = crate::auth::http()
             .post(url)
@@ -873,6 +884,28 @@ pub async fn reject(relay_url: &str, device: &DeviceIdentity, claim_id: &str) ->
     let url = relay_endpoint(relay_url, "pair/reject");
     let token = device.relay_jwt(RELAY_AUDIENCE, relay_now());
     let body = serde_json::json!({ "claim_id": claim_id });
+    run_pairing(async move {
+        let response = crate::auth::http()
+            .post(url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .map_err(relay_net)?;
+        relay_check(response).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// The name the group's other devices see this device by.
+///
+/// The relay keeps the name it shows, so a rename has to reach it: the other
+/// devices read the peers list, not each other.
+pub async fn set_name(relay_url: &str, device: &DeviceIdentity, name: &str) -> Result<()> {
+    let url = relay_endpoint(relay_url, "pair/name");
+    let token = device.relay_jwt(RELAY_AUDIENCE, relay_now());
+    let body = serde_json::json!({ "name": name });
     run_pairing(async move {
         let response = crate::auth::http()
             .post(url)
@@ -1043,6 +1076,28 @@ fn hex_value(byte: u8) -> Option<u8> {
 }
 
 const BASE32_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+/// `text` as a QR code, as an SVG document.
+///
+/// The code is long (a pairing code carries its own keys), so the picture is
+/// drawn with the quiet zone a scanner needs. It keeps its own colours —
+/// dark modules on a light ground — whatever the theme is: a scanner reads
+/// the picture, not the app's ink.
+fn qr_svg(text: &str) -> String {
+    let code = qrcode::QrCode::new(text).expect("a pairing code fits in a QR code");
+    let image = code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(296, 296)
+        .quiet_zone(true)
+        .build();
+    // The renderer writes an XML prologue; a document that draws as one does
+    // not want it.
+    let document = image.trim();
+    document
+        .get(document.find("<svg").unwrap_or(0)..)
+        .unwrap_or(document)
+        .to_owned()
+}
 
 /// RFC 4648 base32, lowercase, unpadded.
 pub(crate) fn base32_encode(bytes: &[u8]) -> String {
@@ -1618,7 +1673,9 @@ mod tests {
         .await;
         let device = identity();
 
-        let approval = approve(&relay, &device, "c1", "2222").await.unwrap();
+        let approval = approve(&relay, &device, "c1", "2222", Some("Ada's Mac"))
+            .await
+            .unwrap();
         assert_eq!(approval.group_id, "2222");
         assert_eq!(approval.members[0].device_id, "a");
 
@@ -1745,6 +1802,18 @@ mod tests {
         };
         code.signature = device.sign(&code.signed_body());
         code
+    }
+
+    #[test]
+    fn a_code_is_also_a_picture_to_scan() {
+        let code = golden_code();
+        let svg = code.qr_svg();
+        // A document an app can draw: no prologue, one path of the modules.
+        assert!(svg.starts_with("<svg"), "not an SVG document: {svg}");
+        assert!(!svg.contains("<?xml"), "the prologue is not drawn");
+        assert!(svg.contains("<path"), "the modules are a path");
+        // The words are still there to copy and paste.
+        assert!(code.encode().len() > 100, "a pairing code is long");
     }
 
     #[test]

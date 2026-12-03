@@ -87,6 +87,29 @@ local engine: { [string]: any } = {
 	GetCodeMode = { supported = { "codex", "muse" }, enabled = {} },
 	GetZeronMcpOnly = { supported = { "claude-code", "codex", "pi" }, on = {} },
 	GetBackgroundSettings = { keepRunningAfterQuit = true },
+	-- This device's pairing (Settings → Devices): its name, and the group it
+	-- is paired into.
+	PairingStatus = {
+		deviceId = "d_pair",
+		paired = true,
+		groupId = "0123456789abcdef",
+		name = "Ada's Mac",
+	},
+	-- The claims waiting on this device, and the group's other devices.
+	PairingPending = { claims = {} },
+	PairingPeers = { peers = {} },
+	-- A pairing code this device minted: the words to copy, and the picture
+	-- to scan (the engine draws it; the stub keeps a small one).
+	PairingCode = {
+		code = "abcde-fghij-klmno-pqrst-uvwxy-01234-56789-abcde-fghij-klmno-pqrst-uvwxy-01234-56789",
+		codeId = "c_pair",
+		groupId = "0123456789abcdef",
+		expiresAt = os.time() + 600,
+		qrSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="8" height="8">'
+			.. '<rect width="8" height="8" fill="#fff"/>'
+			.. '<rect width="4" height="4" fill="#000"/>'
+			.. '<rect x="4" y="4" width="4" height="4" fill="#000"/></svg>',
+	},
 }
 local banners = { desktop = true, background_only = true, agent_updates = true }
 
@@ -199,6 +222,19 @@ local answers: { [string]: (arg: any) -> any } = {
 	end,
 	["settings.engine"] = function(arg: any)
 		local m = arg.method
+		-- The name this device goes by: the relay keeps it, so the group's
+		-- other devices see it.
+		if m == "PairingSetName" then
+			local r = change(nil)
+			if r.error then
+				return r
+			end
+			local name = tostring(arg.params.name or "")
+			log(`settings.engine:PairingSetName:{name}`)
+			engine.PairingStatus = table.clone(engine.PairingStatus)
+			engine.PairingStatus.name = name
+			return settled({ name = name })
+		end
 		if string.sub(m, 1, 3) == "Set" then
 			local r = change(nil)
 			if r.error then

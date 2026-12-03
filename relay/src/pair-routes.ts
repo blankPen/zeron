@@ -358,6 +358,9 @@ function approve(ctx: PairContext, request: Request): Response {
   const body = requireRecord(request.body);
   const claimId = requireString(body, "claim_id");
   const requestedGroupId = requireGroupId(body, "group_id");
+  // The name this device goes by: the relay keeps it, so the group’s other
+  // devices see it (a device that only ever approved would have none).
+  const name = typeof body.name === "string" ? body.name : null;
   const now = ctx.now();
 
   const { pendingRow } = loadPendingFor(ctx, claimId, deviceId);
@@ -367,6 +370,10 @@ function approve(ctx: PairContext, request: Request): Response {
   ensureGroup(ctx.db, survivor, now);
   addMember(ctx.db, survivor, deviceId, now);
   addMember(ctx.db, survivor, payload.deviceId, now);
+
+  if (name !== null) {
+    ctx.db.prepare("UPDATE device SET name = ? WHERE id = ?").run(name, deviceId);
+  }
 
   ctx.db.prepare("UPDATE claim SET consumed_at = ? WHERE code_id = ?").run(now, claimId);
   ctx.db.prepare("DELETE FROM pending WHERE claim_id = ?").run(claimId);
@@ -395,6 +402,30 @@ function reject(ctx: PairContext, request: Request): Response {
   ctx.db.prepare("UPDATE claim SET consumed_at = ? WHERE code_id = ?").run(ctx.now(), claimId);
   ctx.db.prepare("DELETE FROM pending WHERE claim_id = ?").run(claimId);
   return { status: 204, body: null };
+}
+
+/**
+ * `POST /pair/name` — the name the group's other devices see this device by.
+ *
+ * The relay keeps the name it shows for a device, so a rename has to reach
+ * it: the other devices read the peers list, not each other.
+ */
+function setName(ctx: PairContext, request: Request): Response {
+  const deviceId = authenticate(ctx, request);
+  const body = requireRecord(request.body);
+  const name = requireString(body, "name").trim();
+  if (name.length === 0) {
+    throw new HttpError(400, "a device needs a name");
+  }
+  if (name.length > 64) {
+    throw new HttpError(400, "a device's name is at most 64 characters");
+  }
+  if (deviceRow(ctx.db, deviceId) === undefined) {
+    throw new HttpError(404, "unknown device");
+  }
+  ctx.db.prepare("UPDATE device SET name = ? WHERE id = ?").run(name, deviceId);
+  touchDevice(ctx.db, deviceId, ctx.now());
+  return { status: 200, body: { name } };
 }
 
 /** `GET /pair/peers` — every device sharing a group with the caller. */
@@ -558,6 +589,7 @@ const ROUTES: Record<string, (ctx: PairContext, request: Request) => Response> =
   "POST /pair/approve": approve,
   "POST /pair/reject": reject,
   "GET /pair/peers": peers,
+  "POST /pair/name": setName,
   "POST /pair/revoke": revoke,
   "POST /pair/key": deliverKeys,
   "GET /pair/keys": fetchKeys,

@@ -214,6 +214,66 @@ describe("pairing a second device", () => {
     assert.equal(f.call("POST", "/pair/claim", { body: claimBody(c, code) }).status, 409);
   });
 
+  it("keeps the name each device goes by", () => {
+    const f = fixture();
+    const a = newDevice();
+    const b = newDevice();
+    const code = mintCode(a, { groupId: G1, now: f.now.value });
+
+    const claimed = f.call("POST", "/pair/claim", {
+      body: { ...claimBody(b, code), name: "B's phone" },
+    });
+    assert.equal(claimed.status, 202);
+    const { claimId } = claimed.body as { claimId: string };
+
+    // The owner answers with the name it goes by.
+    const approved = f.call("POST", "/pair/approve", {
+      token: f.token(a),
+      body: { ...approveBody(claimId, G1), name: "A's laptop" },
+    });
+    assert.equal(approved.status, 200);
+
+    const aPeers = f.call("GET", "/pair/peers", { token: f.token(a) }).body as {
+      peers: { deviceId: string; name: string | null }[];
+    };
+    const bPeers = f.call("GET", "/pair/peers", { token: f.token(b) }).body as {
+      peers: { deviceId: string; name: string | null }[];
+    };
+    assert.equal(aPeers.peers.find((p) => p.deviceId === b.deviceId)?.name, "B's phone");
+    assert.equal(bPeers.peers.find((p) => p.deviceId === a.deviceId)?.name, "A's laptop");
+  });
+
+  it("renames a device the group sees", () => {
+    const f = fixture();
+    const a = newDevice();
+    const b = newDevice();
+    const code = mintCode(a, { groupId: G1, now: f.now.value });
+
+    const claimed = f.call("POST", "/pair/claim", {
+      body: { ...claimBody(b, code), name: "B's phone" },
+    });
+    assert.equal(claimed.status, 202);
+    const { claimId } = claimed.body as { claimId: string };
+    assert.equal(
+      f.call("POST", "/pair/approve", {
+        token: f.token(a),
+        body: { ...approveBody(claimId, G1), name: "A's laptop" },
+      }).status,
+      200,
+    );
+
+    // B renames itself: the relay keeps the name the group reads.
+    const renamed = f.call("POST", "/pair/name", {
+      token: f.token(b),
+      body: { name: "B's tablet" },
+    });
+    assert.equal(renamed.status, 200);
+    const aPeers = f.call("GET", "/pair/peers", { token: f.token(a) }).body as {
+      peers: { deviceId: string; name: string | null }[];
+    };
+    assert.equal(aPeers.peers.find((p) => p.deviceId === b.deviceId)?.name, "B's tablet");
+  });
+
   it("refuses a device pairing with itself", () => {
     const f = fixture();
     const a = newDevice();

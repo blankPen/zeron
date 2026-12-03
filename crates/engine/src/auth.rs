@@ -140,19 +140,24 @@ impl Auth {
     /// Build from config: pairing when `config.pairing`; otherwise the dev
     /// identity.
     pub fn new(config: AuthConfig) -> Self {
-        let pairing = config.pairing.then(|| {
-            crate::pairing::Pairing::load(&config.data_dir, &config.edge_url).map(Arc::new)
-        });
-        let pairing = match pairing {
-            None => None,
-            Some(Ok(pairing)) => Some(pairing),
-            Some(Err(err)) => {
-                // Never fall back to dev mode here: an installation that asked
-                // for pairing and lost its key must not start signing in as a
-                // synthetic dev user. The RPC surface reports the error.
-                tracing::error!(error = %err, "pairing identity unavailable");
-                None
+        let pairing = if config.pairing {
+            // The identity is created once per data dir. The lock keeps two
+            // processes (an engine and the CLI) from minting two identities —
+            // and two device ids — for one installation.
+            let _identity_lock = crate::identity_lock(&config.data_dir);
+            match crate::pairing::Pairing::load(&config.data_dir, &config.edge_url) {
+                Ok(pairing) => Some(Arc::new(pairing)),
+                Err(err) => {
+                    // Never fall back to dev mode here: an installation that
+                    // asked for pairing and lost its key must not start
+                    // signing in as a synthetic dev user. The RPC surface
+                    // reports the error.
+                    tracing::error!(error = %err, "pairing identity unavailable");
+                    None
+                }
             }
+        } else {
+            None
         };
         let initial = match (&pairing, config.pairing) {
             (Some(pairing), _) => pairing_state(pairing),
@@ -237,6 +242,15 @@ impl Auth {
     pub fn pairing_new_code(&self) -> Result<crate::pairing::PairingCodeView, EngineError> {
         self.pairing_service()?
             .new_code()
+            .map_err(crate::pairing::engine_error)
+    }
+
+    /// Name this device, as the other devices see it.
+    pub async fn pairing_set_name(&self, name: &str) -> Result<String, EngineError> {
+        let pairing = self.pairing_service()?;
+        pairing
+            .set_name(name)
+            .await
             .map_err(crate::pairing::engine_error)
     }
 

@@ -92,6 +92,8 @@ const ENGINE_METHODS: &[&str] = &[
     "PairingPeers",
     "PairingRevoke",
     "PairingUnpair",
+    // The name this device goes by, as the group's other devices see it.
+    "PairingSetName",
 ];
 
 pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {

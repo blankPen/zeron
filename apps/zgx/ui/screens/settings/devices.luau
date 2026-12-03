@@ -369,9 +369,13 @@ local pairing_error = ui.state("settings_pairing_error", "")
 local pairing_busy = ui.state("settings_pairing_busy", false)
 local pairing_join = ui.state("settings_pairing_join", "")
 local pairing_tick = ui.state("settings_pairing_tick", os.time())
+-- Renaming this device: whether the name is being typed, and what is typed.
+local pairing_renaming = ui.state("settings_pairing_renaming", false)
+local pairing_name = ui.state("settings_pairing_name", "")
 
 local function pairing_call(method: string, params: any?): any
-	return ui.call("settings.engine", { method = method, params = params or {} })
+	-- (Through `host`, so a test can answer the pairing as the engine would.)
+	return host.call("settings.engine", { method = method, params = params or {} })
 end
 
 local function pairing_fail(err: any)
@@ -396,12 +400,12 @@ local function pairing_refresh()
 		end)
 		pairing_call("PairingPending"):after(function(reply: any)
 			if mine == pairing_asked then
-				pairing_pending:set(reply.claims or {})
+				pairing_pending:set((reply or {}).claims or {})
 			end
 		end, function() end)
 		pairing_call("PairingPeers"):after(function(reply: any)
 			if mine == pairing_asked then
-				pairing_peers:set(reply.peers or {})
+				pairing_peers:set((reply or {}).peers or {})
 			end
 		end, function() end)
 	end, function(err: any)
@@ -509,6 +513,27 @@ local function short_id(id: string?): string
 	return string.sub(id or "", 1, 8)
 end
 
+-- The name this device goes by, as the group's other devices see it: the
+-- relay keeps it, so it goes there (and is kept here for next time).
+local function pairing_save_name()
+	local name = trimmed(pairing_name:get())
+	if name == "" or pairing_busy:get() then
+		return
+	end
+	pairing_busy:set(true)
+	pairing_call("PairingSetName", { name = name }):after(function()
+		ui.batch(function()
+			pairing_busy:set(false)
+			pairing_renaming:set(false)
+			pairing_error:set("")
+		end)
+		pairing_refresh()
+	end, function(err: any)
+		pairing_busy:set(false)
+		pairing_fail(err)
+	end)
+end
+
 -- Seconds left on a code or a claim, as a line ("9:42").
 local function left(expires: number?): string
 	if not expires then
@@ -561,19 +586,71 @@ local function pairing_code_line(code: () -> string): Node
 	}
 end
 
+-- The code as a picture to scan: a pairing code is far too long to read
+-- out or to type, so it is drawn; the words stay beside it, to copy.
+local function pairing_code_picture(): Node
+	return ui.div {
+		w_full = true,
+		items = "center",
+		justify = "center",
+		py = "$space.2",
+		ui.svg {
+			src = function(): string
+				local svg = (pairing_code:get() or {}).qrSvg or ""
+				return if svg ~= "" then "code:" .. svg else ""
+			end,
+			w = 176,
+			h = 176,
+			shrink = 0,
+			label = ui.t("settings.pairing.qr_label"),
+		},
+	}
+end
+
 local function pairing_status_row(): Node
-	return ds.Settings.Row {
-		icon = "link",
-		label = ui.t("settings.pairing.this_device"):get(),
-		description = function(): string
-			local s = pairing:get() or {}
-			local name = s.name or ""
-			if s.paired and s.groupId then
-				return ui.t("settings.pairing.paired_as", { name = name, group = short_id(s.groupId) }):get()
-			end
-			return ui.t("settings.pairing.unpaired", { name = name }):get()
+	-- Renaming this device: the name the group's other devices see. It goes
+	-- to the relay, which is where they read it from.
+	local editing = function(): boolean
+		return pairing_renaming:get()
+	end
+	return rename.Row {
+		row = ds.Settings.Row {
+			icon = "link",
+			label = ui.t("settings.pairing.this_device"):get(),
+			description = function(): string
+				local s = pairing:get() or {}
+				local name = s.name or ""
+				if s.paired and s.groupId then
+					return ui.t("settings.pairing.paired_as", { name = name, group = short_id(s.groupId) }):get()
+				end
+				return ui.t("settings.pairing.unpaired", { name = name }):get()
+			end,
+			truncate = true,
+			control = ui.show(function(): boolean
+				return not editing()
+			end, ds.Button {
+				ui.t("settings.pairing.rename"),
+				size = "sm",
+				tone = "ghost",
+				on_click = function()
+					pairing_name:set((pairing:get() or {}).name or "")
+					pairing_renaming:set(true)
+				end,
+			}),
+		},
+		lead = function(): Node
+			return rename.lead("link")
 		end,
-		truncate = true,
+		editing = editing,
+		value = pairing_name,
+		name = ui.t("settings.pairing.name_of"),
+		can_save = function(): boolean
+			return trimmed(pairing_name:get()) ~= ""
+		end,
+		on_save = pairing_save_name,
+		on_cancel = function()
+			pairing_renaming:set(false)
+		end,
 	}
 end
 
@@ -657,36 +734,46 @@ local function pairing_controls(): Node
 			return pairing_code:get() ~= nil
 		end, ui.column {
 			w_full = true,
-			ds.Settings.Rule(),
-			ui.row {
-				w_full = true,
-				items = "center",
-				gap = "$space.2",
-				pairing_code_line(function(): string
-					return (pairing_code:get() or {}).code or ""
-				end),
+				ds.Settings.Rule(),
+				-- The picture to scan, and the words to copy.
+				pairing_code_picture(),
 				ui.text {
-					function(): string
-						return left((pairing_code:get() or {}).expiresAt)
-					end,
-					font = "$font.mono",
+					ui.t("settings.pairing.qr_hint"),
+					w_full = true,
 					text_size = "$font.size.xs",
-					line_height = "$font.line.xs",
-					color = "$text.tertiary",
+					line_height = "$font.line.sm",
+					color = "$text.secondary",
+					wrap = true,
 				},
-			},
-			ds.Settings.Row {
-				icon = "key",
-				label = ui.t("settings.pairing.code_hint"),
-				control = ds.Button {
-					ui.t("settings.pairing.hide_code"),
-					size = "sm",
-					tone = "ghost",
-					on_click = function()
-						pairing_code:set(nil)
-					end,
+				ui.row {
+					w_full = true,
+					items = "center",
+					gap = "$space.2",
+					pairing_code_line(function(): string
+						return (pairing_code:get() or {}).code or ""
+					end),
+					ui.text {
+						function(): string
+							return left((pairing_code:get() or {}).expiresAt)
+						end,
+						font = "$font.mono",
+						text_size = "$font.size.xs",
+						line_height = "$font.line.xs",
+						color = "$text.tertiary",
+					},
 				},
-			},
+				ds.Settings.Row {
+					icon = "key",
+					label = ui.t("settings.pairing.code_hint"),
+					control = ds.Button {
+						ui.t("settings.pairing.hide_code"),
+						size = "sm",
+						tone = "ghost",
+						on_click = function()
+							pairing_code:set(nil)
+						end,
+					},
+				},
 		}),
 		ui.show(function(): boolean
 			return pairing_claim:get() ~= nil
@@ -867,6 +954,47 @@ local function relay_save()
 	end)
 end
 
+-- The relay's state, as a mark: green when a relay answers there, red when
+-- it does not. The words are said in the row's own line under the address
+-- (the mark is only a picture).
+local function relay_status_mark(): Node
+	-- The mark and its ink, in one place: green when a relay answers there,
+	-- red when it does not.
+	local function mark(): (string, string)
+		local reach = relay_reach:get()
+		if relay_checking:get() then
+			return "info-circle", "$text.secondary"
+		elseif reach == "relay" then
+			return "check-circle", "$zeron.tone.success.ink"
+		elseif reach == "no_relay" then
+			return "danger-triangle", "$zeron.tone.danger.ink"
+		elseif reach == "offline" then
+			return "close-circle", "$zeron.tone.danger.ink"
+		end
+		return "info-circle", "$text.tertiary"
+	end
+	return ui.row {
+		w = 28,
+		h = 28,
+		shrink = 0,
+		items = "center",
+		justify = "center",
+		rounded = "$radius.lg",
+		bg = "$zeron.secondary.bg",
+		color = function(): string
+			local _, ink = mark()
+			return ink
+		end,
+		ds.Icon {
+			name = function(): string
+				local glyph = mark()
+				return glyph
+			end,
+			size = 16,
+		},
+	}
+end
+
 -- The section: the address in use, and the one to use.
 function M.relay_section(): Node
 	local busy = function(): boolean
@@ -876,19 +1004,15 @@ function M.relay_section(): Node
 		title = ui.t("settings.relay.title"),
 		description = ui.t("settings.relay.description"),
 		ds.Settings.Group {
+			-- Whether a relay answers there: a mark beside the address, and
+			-- the words under it.
 			ds.Settings.Row {
-				icon = "remote-server",
+				lead = relay_status_mark(),
 				label = ui.t("settings.relay.current"),
 				description = function(): string
 					return relay_url:get()
 				end,
-				truncate = true,
-			},
-			-- Whether a relay answers there: the address is only half of it.
-			ds.Settings.Row {
-				icon = "shield-check",
-				label = ui.t("settings.relay.status"),
-				description = function(): string
+				detail = function(): string
 					if relay_checking:get() then
 						return ui.t("settings.relay.checking"):get()
 					end
@@ -994,8 +1118,10 @@ function M.view(): Node
 		pairing_refresh()
 		return true
 	end)
-	-- The relay's address, once when the page opens.
+	-- The relay's address, once when the page opens; and the pairing, which
+	-- the page shows as soon as it knows whether this engine pairs at all.
 	ui.on_mount(relay_read)
+	ui.on_mount(pairing_refresh)
 	return ui.column {
 		w_full = true,
 		items = "center",
@@ -1005,7 +1131,6 @@ function M.view(): Node
 			ui.show(function(): boolean
 				return pairing_shown:get()
 			end, M.pairing_section()),
-			M.relay_section(),
 			search.anchor(
 				"devices",
 				ds.Settings.Section {
@@ -1046,6 +1171,9 @@ function M.view(): Node
 					end, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" }),
 				}
 			),
+			-- The relay's address, last: it is the advanced one, and the
+			-- page is about the devices.
+			M.relay_section(),
 		},
 		ds.Dialog {
 			open = removing_open,

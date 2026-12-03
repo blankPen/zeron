@@ -3095,6 +3095,19 @@ impl RpcService for AuthRpc {
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::to_value(code).unwrap_or_default())
             }
+            methods::PAIRING_SET_NAME => {
+                #[derive(Deserialize)]
+                struct P {
+                    name: String,
+                }
+                let p: P = parse_params(params)?;
+                let name = self
+                    .auth
+                    .pairing_set_name(&p.name)
+                    .await
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&serde_json::json!({ "name": name }))
+            }
             methods::PAIRING_CLAIM => {
                 #[derive(Deserialize)]
                 struct P {

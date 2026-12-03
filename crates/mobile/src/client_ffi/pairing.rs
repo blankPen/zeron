@@ -343,7 +343,7 @@ pub async fn pairing_approve(
                         .unwrap_or_else(random_group_id)
                 }
             };
-            let approval = zc::pairing::approve(&relay_url, &device, &claim_id, &requested)
+            let approval = zc::pairing::approve(&relay_url, &device, &claim_id, &requested, None)
                 .await
                 .map_err(|err| {
                     zc::ClientError::Auth(format!("the relay refused the approval: {err}"))
