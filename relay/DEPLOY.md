@@ -90,7 +90,7 @@ Type=simple
 User=zeron
 Group=zeron
 WorkingDirectory=/var/lib/zeron
-ExecStart=/usr/bin/node /usr/local/lib/node_modules/zeron-relay/bin/zeron-relay.ts --host 127.0.0.1 --port 27641 --db /var/lib/zeron/relay.sqlite
+ExecStart=/usr/bin/node /usr/local/lib/node_modules/zeron-relay/dist/bin/zeron-relay.js --host 127.0.0.1 --port 27641 --db /var/lib/zeron/relay.sqlite
 Restart=on-failure
 RestartSec=3
 # The relay keeps ciphertext only, but it is still the one place devices trust:
@@ -104,6 +104,25 @@ ReadWritePaths=/var/lib/zeron
 [Install]
 WantedBy=multi-user.target
 ```
+
+The published package ships the compiled `dist/` tree, so `ExecStart` points at
+`dist/bin/zeron-relay.js`. In a source checkout the same command is
+`node relay/bin/zeron-relay.ts` — Node runs the TypeScript directly.
+
+### With pm2 instead of systemd
+
+The relay is an ordinary long-running Node process, so pm2 runs it too:
+
+```sh
+pm2 start "$(which zeron-relay)" --name zeron-relay -- \
+  --host 127.0.0.1 --port 27641 --db /var/lib/zeron/relay.sqlite
+pm2 save && pm2 startup      # start it again after a reboot
+```
+
+`pm2 restart` and `pm2 stop` send SIGINT, which the relay handles as a
+graceful shutdown (it closes the WebSockets and the SQLite file before
+exiting), so the database stays consistent. The user pm2 runs as must be able
+to write the `--db` path, and its logs land in `~/.pm2/logs/zeron-relay-*.log`.
 
 `ProtectHome=true` keeps `/home` out of reach; keep Node and the installed
 package outside `/home` (a system NodeSource/nvm-free install is simplest).
