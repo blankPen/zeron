@@ -806,12 +806,19 @@ local relay_error = ui.state("settings_relay_error", "")
 local relay_busy = ui.state("settings_relay_busy", false)
 local relay_loaded = ui.state("settings_relay_loaded", false)
 local relay_saved = ui.state("settings_relay_saved", false)
+-- What the address answered when last asked: "relay", "no_relay", "offline"
+-- (empty until the first answer).
+local relay_reach = ui.state("settings_relay_reach", "")
+local relay_checking = ui.state("settings_relay_checking", false)
 
 local function relay_read()
+	relay_checking:set(true)
 	host.call("settings.relay.get", {}):after(function(answer: any)
 		ui.batch(function()
+			relay_checking:set(false)
 			relay_url:set(answer.url or "")
 			relay_source:set(answer.source or "")
+			relay_reach:set(answer.reach or "")
 			-- The field starts with the address in use; a change the user
 			-- makes is never overwritten by a later read.
 			if not relay_loaded:get() then
@@ -819,7 +826,12 @@ local function relay_read()
 				relay_loaded:set(true)
 			end
 		end)
-	end, function() end)
+	end, function()
+		ui.batch(function()
+			relay_checking:set(false)
+			relay_reach:set("offline")
+		end)
+	end)
 end
 
 local function relay_save()
@@ -836,14 +848,20 @@ local function relay_save()
 			relay_source:set(answer.source or "file")
 			relay_saved:set(true)
 		end)
+		-- What is in use now, and whether it answers.
+		relay_read()
 	end, function(err: any)
 		relay_busy:set(false)
 		local word = if type(err) == "table" or type(err) == "userdata" then err.message else err
 		word = tostring(word or "")
-		-- The host says what is wrong in its own word ("invalid"); the page
-		-- says it in the reader's.
+		-- The host says what is wrong in its own word, the page says it in
+		-- the reader's.
 		if word == "invalid" then
 			word = ui.t("settings.relay.invalid"):get()
+		elseif word == "unreachable" then
+			word = ui.t("settings.relay.unreachable"):get()
+		elseif word == "not_relay" then
+			word = ui.t("settings.relay.not_relay"):get()
 		end
 		relay_error:set(if word ~= "" then word else ui.t("settings.relay.failed"):get())
 	end)
@@ -865,6 +883,35 @@ function M.relay_section(): Node
 					return relay_url:get()
 				end,
 				truncate = true,
+			},
+			-- Whether a relay answers there: the address is only half of it.
+			ds.Settings.Row {
+				icon = "shield-check",
+				label = ui.t("settings.relay.status"),
+				description = function(): string
+					if relay_checking:get() then
+						return ui.t("settings.relay.checking"):get()
+					end
+					local reach = relay_reach:get()
+					if reach == "relay" then
+						return ui.t("settings.relay.reach_ok"):get()
+					elseif reach == "no_relay" then
+						return ui.t("settings.relay.reach_no_relay"):get()
+					elseif reach == "offline" then
+						return ui.t("settings.relay.reach_offline"):get()
+					end
+					return ""
+				end,
+				truncate = true,
+				control = ds.Button {
+					ui.t("settings.relay.recheck"),
+					size = "sm",
+					tone = "ghost",
+					disabled = function(): boolean
+						return relay_checking:get()
+					end,
+					on_click = relay_read,
+				},
 			},
 			ds.Settings.Row {
 				icon = "keyboard",

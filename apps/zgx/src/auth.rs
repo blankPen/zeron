@@ -166,14 +166,14 @@ fn endpoint_with(var: impl Fn(&str) -> Option<String>, file: Option<String>) -> 
 /// Keep the relay's address in the engine's data dir, where a launch from
 /// Finder finds it: one URL, one line.
 ///
-/// The address is checked before it is kept: it must be an http(s) URL with
-/// a host, so a typo cannot point the app at nothing.
+/// The address is checked before it is kept (see [`checked_relay`]).
 pub fn set_relay(url: &str) -> Result<String, String> {
     write_relay_to(&relay_dir(), url)
 }
 
-/// Keep the relay's address in a dir: checked, then written.
-fn write_relay_to(dir: &std::path::Path, url: &str) -> Result<String, String> {
+/// The address as it would be kept: trimmed of its trailing slash, and
+/// refused unless it is an http(s) URL with a host.
+pub fn checked_relay(url: &str) -> Result<String, String> {
     let url = url.trim().trim_end_matches('/');
     let rest = match url.split_once("://") {
         Some(("http", rest)) | Some(("https", rest)) => rest,
@@ -183,10 +183,71 @@ fn write_relay_to(dir: &std::path::Path, url: &str) -> Result<String, String> {
     if host.is_empty() || host.contains(char::is_whitespace) {
         return Err("invalid".into());
     }
+    Ok(url.to_owned())
+}
+
+/// Keep the relay's address in a dir: checked, then written.
+fn write_relay_to(dir: &std::path::Path, url: &str) -> Result<String, String> {
+    let url = checked_relay(url)?;
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join(zeron_cli::RELAY_FILE), format!("{url}\n"))
         .map_err(|error| error.to_string())?;
-    Ok(url.to_owned())
+    Ok(url)
+}
+
+/// What an address answers: whether a relay is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// A relay answered its health check.
+    Relay,
+    /// Something answered, but not a relay's health check.
+    NoRelay,
+    /// Nothing answered.
+    Offline,
+}
+
+impl Reach {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reach::Relay => "relay",
+            Reach::NoRelay => "no_relay",
+            Reach::Offline => "offline",
+        }
+    }
+}
+
+/// How long the health check waits: a relay on a slow link, not a dead one's
+/// quarter of a minute.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Whether a relay is at `url`: its own `/health` (relay/src/index.ts)
+/// answers `{"ok":true,"service":"zeron-relay"}`.
+pub async fn probe(url: &str) -> Reach {
+    let health = format!("{}/health", url.trim_end_matches('/'));
+    let answer = off_thread(move || probe_get(&health)).await.unwrap_or(Http::Offline);
+    reach_of(&answer)
+}
+
+/// What an answer to `/health` says about the address.
+fn reach_of(answer: &Http) -> Reach {
+    match answer {
+        Http::Ok(json) if json["ok"] == Json::Bool(true) && json["service"] == Json::from("zeron-relay") => Reach::Relay,
+        Http::Ok(_) | Http::Status(..) => Reach::NoRelay,
+        Http::Offline => Reach::Offline,
+    }
+}
+
+/// One health check, blocking: for a worker thread.
+fn probe_get(url: &str) -> Http {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(PROBE_TIMEOUT)
+        .user_agent("zeron-zgx")
+        .build();
+    match agent.request("GET", url).set("accept", "application/json").call() {
+        Ok(res) => Http::Ok(res.into_json().unwrap_or(Json::Null)),
+        Err(ureq::Error::Status(status, res)) => Http::Status(status, res.into_json().unwrap_or(Json::Null)),
+        Err(ureq::Error::Transport(_)) => Http::Offline,
+    }
 }
 
 /// The build's base: development builds default to staging's identity,
@@ -279,6 +340,18 @@ mod endpoint_tests {
         // The environment wins over the file.
         let at = endpoint_with(relay_vars, Some("https://from-file.example".into()));
         assert_eq!(at.relay, "https://relay.example");
+    }
+
+    #[test]
+    fn a_health_check_says_whether_a_relay_answers() {
+        assert_eq!(reach_of(&Http::Ok(json!({ "ok": true, "service": "zeron-relay" }))), Reach::Relay);
+        // Something answers, but it isn't this relay.
+        assert_eq!(reach_of(&Http::Ok(json!({ "ok": true, "service": "something-else" }))), Reach::NoRelay);
+        assert_eq!(reach_of(&Http::Ok(json!({ "ok": false, "service": "zeron-relay" }))), Reach::NoRelay);
+        assert_eq!(reach_of(&Http::Ok(Json::Null)), Reach::NoRelay);
+        assert_eq!(reach_of(&Http::Status(404, Json::Null)), Reach::NoRelay);
+        // Nothing answers.
+        assert_eq!(reach_of(&Http::Offline), Reach::Offline);
     }
 
     #[test]

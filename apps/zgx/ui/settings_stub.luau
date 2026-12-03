@@ -38,9 +38,12 @@ local photo_word = ui.state("settings_stub_photo_word", "ok")
 -- The last square a photo was cut at, for a test to read.
 local last_crop = ui.state("settings_stub_last_crop", {} :: any)
 local photo_n = 0
--- The relay's address, as Settings keeps it.
+-- The relay's address, as Settings keeps it, and what it answers: "relay",
+-- "no_relay" or "offline" (a host named "offline.example" answers nothing,
+-- "notrelay.example" something that isn't a relay).
 local relay_url = "http://127.0.0.1:27641"
 local relay_source = "default"
+local relay_reach = "relay"
 
 local function log(entry: string)
 	calls:push(entry)
@@ -173,7 +176,7 @@ local answers: { [string]: (arg: any) -> any } = {
 	-- The relay's address (Settings → Devices): the stub keeps it in a
 	-- variable, the way the app keeps it in the engine's data dir.
 	["settings.relay.get"] = function()
-		return settled({ url = relay_url, source = relay_source })
+		return settled({ url = relay_url, source = relay_source, reach = relay_reach })
 	end,
 	["settings.relay.set"] = function(arg: any)
 		local url = tostring(arg.url or "")
@@ -181,8 +184,17 @@ local answers: { [string]: (arg: any) -> any } = {
 		if string.sub(url, 1, 7) ~= "http://" and string.sub(url, 1, 8) ~= "https://" then
 			return settled(nil, "invalid")
 		end
+		-- Only a relay is kept, as the host checks: nothing answering, or
+		-- something else, is refused.
+		if string.find(url, "offline%.example", 1) then
+			return settled(nil, "unreachable")
+		end
+		if string.find(url, "notrelay%.example", 1) then
+			return settled(nil, "not_relay")
+		end
 		relay_url = url
 		relay_source = "file"
+		relay_reach = "relay"
 		return settled({ url = relay_url, source = relay_source })
 	end,
 	["settings.engine"] = function(arg: any)
